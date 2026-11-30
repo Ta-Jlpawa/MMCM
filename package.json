@@ -1,0 +1,47 @@
+{
+  "name": "mmcm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.14.0",
+    "pnpm": "11.25.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc --project tsconfig.node.json",
+    "build": "pnpm bindings:check && pnpm check && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "bindings": "cargo run --quiet --locked -p mmcm-core --example export-bindings",
+    "bindings:check": "cargo run --quiet --locked -p mmcm-core --example export-bindings -- --check",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build --no-bundle",
+    "release:standard": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-standard.ps1",
+    "rust:check": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "rust:fmt": "cargo fmt --all -- --check",
+    "cache:measure": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cache.ps1",
+    "cache:clean": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cache.ps1 -Action CleanIncremental",
+    "cache:clean:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cache.ps1 -Action CleanDebug",
+    "test:core": "cargo test --manifest-path .runtest/core/Cargo.toml --locked --test bootstrap",
+    "test:config": "cargo test --manifest-path .runtest/config/Cargo.toml --locked --test config",
+    "test:transactions": "cargo test --manifest-path .runtest/transactions/Cargo.toml --locked --test transactions",
+    "test:instances": "cargo test --manifest-path .runtest/instances/Cargo.toml --locked --test instances",
+    "test:mod-operations": "cargo test --manifest-path .runtest/mod-operations/Cargo.toml --locked --test operations -- --test-threads=1",
+    "test:library": "node scripts/verify.mjs --suite offline",
+    "test:library:workflows": "node scripts/verify.mjs --suite workflows",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.3",
+    "svelte": "5.57.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@tauri-apps/cli": "2.12.2",
+    "@types/node": "24.19.2",
+    "svelte-check": "4.7.6",
+    "typescript": "6.0.3",
+    "vite": "8.3.4"
+  }
+}

@@ -1,0 +1,87 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  let { items }: { items: { text: string; kind: string }[] } = $props();
+  let region: HTMLSpanElement, ruler: HTMLSpanElement, popup: HTMLSpanElement;
+  let visible = $state(0),
+    opened = $state(false);
+  const id = $props.id();
+  function measure() {
+    if (!region || !ruler) return;
+    const widths = [...ruler.querySelectorAll<HTMLElement>("[data-tag]")].map(
+      (node) => node.offsetWidth,
+    );
+    const available = region.clientWidth,
+      gap = 4;
+    if (
+      widths.reduce((sum, width) => sum + width, 0) +
+        Math.max(0, widths.length - 1) * gap <=
+      available
+    ) {
+      visible = widths.length;
+      return;
+    }
+    const counter =
+      ruler.querySelector<HTMLElement>("[data-counter]")?.offsetWidth || 32;
+    let count = 0,
+      used = 0;
+    for (const width of widths) {
+      if (used + width + gap + counter > available) break;
+      used += width + gap;
+      count++;
+    }
+    visible = count;
+  }
+  $effect(() => {
+    items;
+    void tick().then(measure);
+  });
+  onMount(() => {
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    observer.observe(ruler);
+    measure();
+    return () => observer.disconnect();
+  });
+  function toggle(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    popup.togglePopover();
+    if (popup.matches(":popover-open")) {
+      popup.style.left = `${Math.max(12, Math.min(rect.left, innerWidth - popup.offsetWidth - 12))}px`;
+      popup.style.top = `${Math.max(12, Math.min(rect.bottom + 6, innerHeight - popup.offsetHeight - 12))}px`;
+    }
+  }
+</script>
+
+<span class="tag-strip" bind:this={region}>
+  {#each items.slice(0, visible) as item}<span
+      class={`mod-tag tag-${item.kind}`}>{item.text}</span
+    >{/each}
+  {#if visible < items.length}<button
+      type="button"
+      class="mod-tag tag-more"
+      aria-controls={id}
+      aria-expanded={opened}
+      aria-label={`另有 ${items.length - visible} 个标签，查看全部标签`}
+      onclick={toggle}>+{items.length - visible}</button
+    >{/if}
+  <span class="tag-ruler" aria-hidden="true" bind:this={ruler}
+    >{#each items as item}<span data-tag class={`mod-tag tag-${item.kind}`}
+        >{item.text}</span
+      >{/each}<span data-counter class="mod-tag tag-more">+{items.length}</span
+    ></span
+  >
+</span>
+<span
+  {id}
+  class="tag-popup"
+  popover="auto"
+  bind:this={popup}
+  ontoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
+>
+  <span class="tag-popup-title">全部标签</span>
+  {#each items as item}<span class={`mod-tag tag-${item.kind}`}
+      >{item.text}</span
+    >{/each}
+</span>

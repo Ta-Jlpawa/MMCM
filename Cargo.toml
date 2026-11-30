@@ -1,0 +1,25 @@
+[workspace]
+members = ["crates/mmcm-core", "src-tauri"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+
+[workspace.dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+rusqlite = { version = "=0.40.2", features = ["bundled", "backup"] }
+thiserror = "=2.0.21"
+ts-rs = "=12.0.1"
+tempfile = "=3.27.0"
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+toml_edit = { version = "=0.25.17", default-features = false, features = ["parse"] }
+sha2 = "=0.10.9"
+uuid = { version = "=1.28.0", features = ["v4"] }
+zip = { version = "=9.0.2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,28 @@
+[package]
+name = "mmcm-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+default-run = "MMCM"
+description = "MMCM Tauri 桌面入口"
+
+[lib]
+name = "mmcm_desktop"
+
+[[bin]]
+name = "MMCM"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.2", features = [] }
+serde_json.workspace = true
+
+[dependencies]
+mmcm-core = { path = "../crates/mmcm-core" }
+tauri = { version = "=2.12.3", features = [] }
+tauri-plugin-dialog = { version = "=2.8.2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"

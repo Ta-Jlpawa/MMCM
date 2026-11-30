@@ -1,0 +1,554 @@
+//! 公开整合包文件与官方环境资源的下载策略，不接收任何平台密钥。
+use super::{cache::RecentCache, files, session::Job};
+use crate::{
+    adapters::{
+        download_transport::{
+            MCIM_HOST, MODRINTH_CDN, allowed_modrinth_mirror, modrinth_mirror_url,
+        },
+        http_identity::USER_AGENT,
+        modpack::{MAX_FILE, MAX_MANIFEST, Result, error},
+    },
+    domain::{DownloadSource, DownloadSources, ModPlatform, PackFile, PackFileSource, PackHashes},
+};
+use reqwest::{
+    Url,
+    blocking::{Client, Response},
+};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    path::Path,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+    time::{Duration, Instant},
+};
+#[derive(Debug, Clone, Copy)]
+pub enum DownloadKind {
+    Pack,
+    PackWithoutModrinth,
+    ModrinthMirror,
+    Environment,
+    Runtime,
+}
+pub struct DownloadSpec<'a> {
+    pub url: &'a str,
+    pub kind: DownloadKind,
+    pub hashes: &'a PackHashes,
+    pub size: Option<u64>,
+}
+#[derive(Clone, Default)]
+pub struct PackHttp {
+    clients: Arc<Mutex<BTreeMap<String, (Instant, Client)>>>,
+    recent: Option<RecentCache>,
+    workers: usize,
+    #[cfg(feature = "transaction-test-hooks")]
+    test_origin: Option<String>,
+}
+impl PackHttp {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub(super) fn with_workers(mut self, workers: usize) -> Self {
+        self.workers = workers;
+        self
+    }
+    pub(super) fn workers(&self) -> usize {
+        self.workers.max(1)
+    }
+    pub(super) fn with_recent(mut self, cache: RecentCache) -> Self {
+        self.recent = Some(cache);
+        self
+    }
+    pub(super) fn recent(&self) -> Option<&RecentCache> {
+        self.recent.as_ref()
+    }
+    pub(super) fn download_public(
+        &self,
+        file: &PackFile,
+        settings: DownloadSources,
+        destination: &Path,
+        job: &Job,
+    ) -> Result<()> {
+        let PackFileSource::Public { hashes, .. } = &file.source else {
+            return Err(error("invalidEntry", "文件没有公开下载地址"));
+        };
+        self.obtain_for_import(
+            (hashes, file.size),
+            &file.path,
+            destination,
+            job,
+            |target, progress| {
+                self.download_public_uncached(file, settings, target, &job.cancel, progress)
+            },
+        )
+    }
+
+    pub(super) fn download_for_import(
+        &self,
+        spec: DownloadSpec<'_>,
+        path: &str,
+        target: &Path,
+        job: &Job,
+    ) -> Result<()> {
+        self.obtain_for_import(
+            (spec.hashes, spec.size),
+            path,
+            target,
+            job,
+            |target, progress| self.download_uncached(spec, target, &job.cancel, progress),
+        )
+    }
+
+    pub(super) fn obtain_for_import(
+        &self,
+        (hashes, size): (&PackHashes, Option<u64>),
+        path: &str,
+        target: &Path,
+        job: &Job,
+        fetch: impl FnOnce(&Path, &mut dyn FnMut(u64, u64)) -> Result<()>,
+    ) -> Result<()> {
+        let Some(cache) = &self.recent else {
+            return job.download(path, size, |progress| fetch(target, progress));
+        };
+        let mut transferred = false;
+        let result = cache.obtain(
+            hashes,
+            size,
+            target,
+            &job.cancel,
+            &mut |_, _| {},
+            |target, _| {
+                transferred = true;
+                job.download(path, size, |progress| fetch(target, progress))
+            },
+        );
+        if result.is_ok() && !transferred {
+            job.download_reused(path);
+        }
+        result
+    }
+
+    fn download_public_uncached(
+        &self,
+        file: &PackFile,
+        settings: DownloadSources,
+        destination: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<()> {
+        let PackFileSource::Public { urls, hashes } = &file.source else {
+            return Err(error("invalidEntry", "文件没有公开下载地址"));
+        };
+        let (modrinth, remaining): (Vec<_>, Vec<_>) = urls.iter().partition(|raw| {
+            Url::parse(raw).is_ok_and(|url| {
+                url.host_str() == Some(MODRINTH_CDN)
+                    || (url.host_str() == Some(MCIM_HOST) && allowed_modrinth_mirror(&url))
+            })
+        });
+        let mut started = false;
+        let mut download = |url: &str, kind| {
+            if started {
+                progress(0, file.size.unwrap_or(0));
+            }
+            started = true;
+            self.download_uncached(
+                DownloadSpec {
+                    url,
+                    kind,
+                    hashes,
+                    size: file.size,
+                },
+                destination,
+                cancel,
+                progress,
+            )
+        };
+        let mut issues = Vec::new();
+        for source in settings.ordered_for(ModPlatform::Modrinth) {
+            for original in &modrinth {
+                let mut url = Url::parse(original).expect("已确认平台地址");
+                url.set_host(Some(MODRINTH_CDN)).expect("固定官方域名");
+                let kind = if source == DownloadSource::Mcim {
+                    let Some(mirror) = modrinth_mirror_url(&url) else {
+                        continue;
+                    };
+                    url = mirror;
+                    DownloadKind::ModrinthMirror
+                } else {
+                    DownloadKind::Pack
+                };
+                match download(url.as_str(), kind) {
+                    Ok(()) => return Ok(()),
+                    Err(e)
+                        if super::super::platform_sources::can_try_next(&e.code)
+                            || matches!(
+                                e.code.as_str(),
+                                "unsupportedDownloadHost" | "sourceDisabled"
+                            ) =>
+                    {
+                        issues.push(format!("{} · {}", source.label(), e.message));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let kind = if settings.modrinth {
+            DownloadKind::Pack
+        } else {
+            DownloadKind::PackWithoutModrinth
+        };
+        let mut public_failure = None;
+        for url in remaining {
+            match download(url, kind) {
+                Ok(()) => return Ok(()),
+                Err(e)
+                    if matches!(
+                        e.code.as_str(),
+                        "integrity"
+                            | "cancelled"
+                            | "io"
+                            | "insufficientSpace"
+                            | "accessDenied"
+                            | "busy"
+                    ) =>
+                {
+                    return Err(e);
+                }
+                Err(e) if e.code != "unavailable" || public_failure.is_none() => {
+                    public_failure = Some(e)
+                }
+                Err(_) => {}
+            }
+        }
+        if let Some(e) = public_failure {
+            return Err(e);
+        }
+        if !modrinth.is_empty() && !settings.allows(ModPlatform::Modrinth) {
+            return Err(
+                super::super::platform_sources::source_disabled(ModPlatform::Modrinth).into(),
+            );
+        }
+        if issues.is_empty() {
+            Err(error("unavailable", "所有固定下载地址均不可用"))
+        } else {
+            Err(error(
+                "sourcesUnavailable",
+                format!("适用的下载源均不可用。\n{}", issues.join("\n")),
+            ))
+        }
+    }
+    #[cfg(feature = "transaction-test-hooks")]
+    pub fn test_origin(origin: String) -> Result<Self> {
+        let u = Url::parse(&origin).map_err(|_| error("packUrl", "测试地址无效"))?;
+        if u.scheme() != "http" || u.host_str() != Some("127.0.0.1") {
+            return Err(error("packUrl", "只允许回环测试地址"));
+        }
+        Ok(Self {
+            test_origin: Some(origin),
+            ..Self::default()
+        })
+    }
+    pub fn json(&self, url: &str, kind: DownloadKind, cancel: &AtomicBool) -> Result<Value> {
+        let bytes = self.bytes(url, kind, MAX_MANIFEST, cancel)?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| error("invalidMetadata", "官方元数据不是有效 JSON"))
+    }
+    pub fn bytes(
+        &self,
+        url: &str,
+        kind: DownloadKind,
+        limit: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>> {
+        let mut response = self.response(url, kind, cancel)?.take(limit + 1);
+        let mut result = vec![];
+        let mut buffer = [0u8; 16384];
+        let start = Instant::now();
+        loop {
+            files::cancelled(cancel)?;
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err(error("network", "元数据读取超时"));
+            }
+            let n = response
+                .read(&mut buffer)
+                .map_err(|_| error("network", "读取元数据中断"))?;
+            if n == 0 {
+                break;
+            }
+            result.extend_from_slice(&buffer[..n]);
+            if result.len() as u64 > limit {
+                return Err(error("packBudget", "元数据超出大小预算"));
+            }
+        }
+        Ok(result)
+    }
+    pub fn download(
+        &self,
+        spec: DownloadSpec<'_>,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<()> {
+        if let Some(cache) = &self.recent {
+            return cache.obtain(
+                spec.hashes,
+                spec.size,
+                target,
+                cancel,
+                progress,
+                |target, progress| self.download_uncached(spec, target, cancel, progress),
+            );
+        }
+        self.download_uncached(spec, target, cancel, progress)
+    }
+    fn download_uncached(
+        &self,
+        spec: DownloadSpec<'_>,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<()> {
+        let DownloadSpec {
+            url,
+            kind,
+            hashes: expected,
+            size,
+        } = spec;
+        if size.is_some_and(|n| n > MAX_FILE) {
+            return Err(error("packBudget", "下载文件超出大小预算"));
+        }
+        let mut response = self.response(url, kind, cancel)?;
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        let mut buffer = vec![0u8; 1024 * 1024];
+        let mut total = 0u64;
+        let started = Instant::now();
+        let result = (|| {
+            loop {
+                files::cancelled(cancel)?;
+                if started.elapsed() > Duration::from_secs(3600) {
+                    return Err(error("downloadInterrupted", "单文件下载超过一小时，请重试"));
+                }
+                let n = response
+                    .read(&mut buffer)
+                    .map_err(|_| error("downloadInterrupted", "下载响应体中断，可重试原文件"))?;
+                if n == 0 {
+                    break;
+                }
+                total += n as u64;
+                if total > size.unwrap_or(MAX_FILE) {
+                    return Err(error("integrity", "下载内容超出声明大小"));
+                }
+                output.write_all(&buffer[..n])?;
+                progress(total, size.unwrap_or(0));
+            }
+            output.sync_all()?;
+            Ok(())
+        })();
+        drop(output);
+        let result =
+            result.and_then(|()| files::verify(target, expected, size, cancel).map(|_| ()));
+        if result.is_err() {
+            let _ = fs::remove_file(target);
+        }
+        result
+    }
+    fn client(&self, host: &str) -> Result<Client> {
+        let mut clients = self
+            .clients
+            .lock()
+            .map_err(|_| error("internal", "下载连接缓存不可用"))?;
+        if let Some((created, client)) = clients.get(host)
+            && created.elapsed() < Duration::from_secs(60)
+        {
+            return Ok(client.clone());
+        }
+        let addresses: Vec<SocketAddr> = (host, 443)
+            .to_socket_addrs()
+            .map_err(|_| error("network", "无法解析下载主机"))?
+            .collect();
+        if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
+            return Err(error("packUrl", "下载主机解析到非公网地址"));
+        }
+        // 连接复用仍固定本轮已校验的公网 DNS 结果，不使用系统代理重新解析。
+        let client = Client::builder()
+            .no_proxy()
+            .user_agent(USER_AGENT)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(host, &addresses)
+            .build()
+            .map_err(|_| error("network", "无法创建下载连接"))?;
+        clients.insert(host.into(), (Instant::now(), client.clone()));
+        Ok(client)
+    }
+    fn response(&self, url: &str, kind: DownloadKind, cancel: &AtomicBool) -> Result<Response> {
+        let mut url = Url::parse(url).map_err(|_| error("packUrl", "下载地址无效"))?;
+        for _ in 0..6 {
+            files::cancelled(cancel)?;
+            validate_url(&url, kind)?;
+            #[cfg(feature = "transaction-test-hooks")]
+            if let Some(origin) = &self.test_origin {
+                let mut testing = Url::parse(origin).expect("已验证测试地址");
+                if matches!(kind, DownloadKind::ModrinthMirror) && url.host_str() == Some(MCIM_HOST)
+                {
+                    testing.set_path(&format!("/{MCIM_HOST}{}", url.path()));
+                } else {
+                    testing.set_path(url.path());
+                }
+                testing.set_query(url.query());
+                let response = Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(3))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|_| error("network", "客户端不可用"))?
+                    .get(testing)
+                    .send()
+                    .map_err(|_| error("network", "测试连接失败"))?;
+                if response.status().is_redirection() {
+                    url = redirect(&url, &response)?;
+                    continue;
+                }
+                return checked(response);
+            }
+            let host = url
+                .host_str()
+                .ok_or_else(|| error("packUrl", "下载地址缺少主机"))?;
+            let client = self.client(host)?;
+            let response = client.get(url.clone()).send().map_err(|e| {
+                let reason = if e.is_timeout() {
+                    "连接或响应超时"
+                } else {
+                    "无法建立连接"
+                };
+                error("network", format!("{host}：{reason}，请检查网络后重试"))
+            })?;
+            if response.status().is_redirection() {
+                url = redirect(&url, &response)?;
+                continue;
+            }
+            return checked(response);
+        }
+        Err(error("packUrl", "下载重定向次数超出预算"))
+    }
+}
+fn redirect(base: &Url, response: &Response) -> Result<Url> {
+    let value = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| error("packUrl", "无效重定向"))?;
+    base.join(value).map_err(|_| error("packUrl", "无效重定向"))
+}
+fn checked(response: Response) -> Result<Response> {
+    let code = response.status().as_u16();
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    Err(error(
+        match code {
+            404 | 410 => "unavailable",
+            401 | 403 => "accessCondition",
+            429 => "rateLimited",
+            _ => "network",
+        },
+        format!("下载来源返回 HTTP {code}"),
+    ))
+}
+pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
+    if url.scheme() != "https"
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(error("packUrl", "只支持无凭据的 HTTPS 公网下载"));
+    }
+    let host = url.host_str().unwrap_or("");
+    if matches!(kind, DownloadKind::PackWithoutModrinth) && host == "cdn.modrinth.com" {
+        return Err(error(
+            "sourceDisabled",
+            "Modrinth 下载源已关闭，请在设置中开启",
+        ));
+    }
+    let common = matches!(
+        host,
+        "github.com"
+            | "raw.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+            | "objects.githubusercontent.com"
+    );
+    let allowed = match kind {
+        DownloadKind::Pack | DownloadKind::PackWithoutModrinth => {
+            common || matches!(host, "cdn.modrinth.com" | "gitlab.com")
+        }
+        DownloadKind::ModrinthMirror => allowed_modrinth_mirror(url),
+        DownloadKind::Runtime => common || host == "api.adoptium.net",
+        DownloadKind::Environment => matches!(
+            host,
+            "piston-meta.mojang.com"
+                | "piston-data.mojang.com"
+                | "launchermeta.mojang.com"
+                | "launcher.mojang.com"
+                | "resources.download.minecraft.net"
+                | "libraries.minecraft.net"
+                | "meta.fabricmc.net"
+                | "maven.fabricmc.net"
+                | "maven.minecraftforge.net"
+                | "maven.neoforged.net"
+                | "repo.maven.apache.org"
+        ),
+    };
+    if !allowed {
+        return Err(error(
+            "unsupportedDownloadHost",
+            format!("未支持的下载主机：{host}；可提供摘要一致的本地文件"),
+        ));
+    }
+    if url.query_pairs().any(|(k, _)| {
+        matches!(
+            k.to_ascii_lowercase().as_str(),
+            "api-key" | "apikey" | "access_token" | "password"
+        )
+    }) {
+        return Err(error("packUrl", "下载地址不能携带私有凭据"));
+    }
+    Ok(())
+}
+pub fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let a = v.octets();
+            !v.is_private()
+                && !v.is_loopback()
+                && !v.is_link_local()
+                && !v.is_broadcast()
+                && !v.is_documentation()
+                && !v.is_multicast()
+                && !v.is_unspecified()
+                && a[0] != 0
+                && a[0] < 224
+                && !(a[0] == 100 && (64..128).contains(&a[1]))
+                && !(a[0] == 198 && (a[1] == 18 || a[1] == 19))
+                && !(a[0] == 192 && a[1] == 0 && a[2] == 0)
+        }
+        IpAddr::V6(v) => v
+            .to_ipv4_mapped()
+            .map(|v| public_ip(IpAddr::V4(v)))
+            .unwrap_or_else(|| {
+                !v.is_loopback()
+                    && !v.is_unspecified()
+                    && !v.is_unique_local()
+                    && !v.is_unicast_link_local()
+                    && !v.is_multicast()
+                    && v.segments()[0] & 0xe000 == 0x2000
+                    && !(v.segments()[0] == 0x2001 && v.segments()[1] == 0xdb8)
+            }),
+    }
+}

@@ -1,0 +1,7 @@
+packages:
+  - '.'
+onlyBuiltDependencies: []
+engineStrict: true
+saveExact: true
+strictPeerDependencies: true
+storeDir: .runtest/pnpm-store

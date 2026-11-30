@@ -1,0 +1,267 @@
+//! 整合包的大文件流式校验，不使用模组 JAR 的 512 MiB 预算。
+use crate::{
+    adapters::modpack::{MAX_FILE, Result, error, relative},
+    domain::PackHashes,
+};
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+pub fn cancelled(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::SeqCst) {
+        Err(error("cancelled", "整合包操作已取消"))
+    } else {
+        Ok(())
+    }
+}
+pub fn open(path: &Path) -> Result<fs::File> {
+    let absolute = std::path::absolute(path)?;
+    let ancestors: Vec<_> = absolute.ancestors().skip(1).collect();
+    let _guards = ancestors
+        .iter()
+        .rev()
+        .map(|p| crate::storage::platform::directory_guard(p))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    super::super::scan::open_read(&absolute)
+        .map_err(|e| error("sourceUnavailable", format!("{}：{e}", path.display())))
+}
+pub fn hashes(path: &Path, cancel: &AtomicBool) -> Result<(PackHashes, u64)> {
+    let mut input = open(path)?;
+    digest(&mut input, cancel, &mut |_, _| {})
+}
+pub fn digest(
+    input: &mut impl Read,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(PackHashes, u64)> {
+    digest_limit(input, MAX_FILE, cancel, progress)
+}
+pub fn digest_limit(
+    input: &mut impl Read,
+    limit: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(PackHashes, u64)> {
+    let (mut sha1, mut sha256, mut sha512) = (Sha1::new(), Sha256::new(), Sha512::new());
+    let mut total = 0u64;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        cancelled(cancel)?;
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total = total
+            .checked_add(n as u64)
+            .ok_or_else(|| error("packBudget", "文件大小溢出"))?;
+        if total > limit {
+            return Err(error("packBudget", "文件超出整合包预算"));
+        }
+        sha1.update(&buffer[..n]);
+        sha256.update(&buffer[..n]);
+        sha512.update(&buffer[..n]);
+        progress(total, 0);
+    }
+    Ok((
+        PackHashes {
+            sha1: Some(format!("{:x}", sha1.finalize())),
+            sha256: Some(format!("{:x}", sha256.finalize())),
+            sha512: Some(format!("{:x}", sha512.finalize())),
+        },
+        total,
+    ))
+}
+pub fn matches(actual: &PackHashes, expected: &PackHashes) -> bool {
+    [
+        (&actual.sha1, &expected.sha1),
+        (&actual.sha256, &expected.sha256),
+        (&actual.sha512, &expected.sha512),
+    ]
+    .into_iter()
+    .all(|(a, e)| {
+        e.as_ref()
+            .is_none_or(|e| a.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(e)))
+    })
+}
+pub fn verify(
+    path: &Path,
+    expected: &PackHashes,
+    size: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<PackHashes> {
+    verify_limit(path, expected, size, MAX_FILE, cancel)
+}
+pub fn verify_limit(
+    path: &Path,
+    expected: &PackHashes,
+    size: Option<u64>,
+    limit: u64,
+    cancel: &AtomicBool,
+) -> Result<PackHashes> {
+    let (actual, len) = digest_limit(&mut open(path)?, limit, cancel, &mut |_, _| {})?;
+    if !matches(&actual, expected) || size.is_some_and(|n| n != len) {
+        return Err(error("integrity", "文件大小或摘要不匹配"));
+    }
+    Ok(actual)
+}
+pub(super) fn verify_shared(
+    path: &Path,
+    name: &str,
+    expected: &PackHashes,
+    size: Option<u64>,
+    cancel: &AtomicBool,
+    record_conflict: impl FnOnce(&str, PackHashes, u64),
+) -> Result<()> {
+    let (actual, bytes) = hashes(path, cancel)?;
+    if matches(&actual, expected) && size.is_none_or(|size| size == bytes) {
+        return Ok(());
+    }
+    let mut detail = format!("已有共享文件与指定环境不一致：{name}。实际大小 {bytes} 字节");
+    if let Some(size) = size {
+        detail.push_str(&format!("，预期 {size} 字节"));
+    }
+    for (algorithm, expected, actual) in [
+        ("SHA-1", &expected.sha1, &actual.sha1),
+        ("SHA-256", &expected.sha256, &actual.sha256),
+        ("SHA-512", &expected.sha512, &actual.sha512),
+    ] {
+        if let (Some(expected), Some(actual)) = (expected, actual)
+            && !expected.eq_ignore_ascii_case(actual)
+        {
+            detail.push_str(&format!("。{algorithm} 预期 {expected}，实际 {actual}"));
+        }
+    }
+    record_conflict(&detail, actual, bytes);
+    Err(error("sharedResourceConflict", detail))
+}
+pub fn copy(
+    source: &Path,
+    target: &Path,
+    expected: &PackHashes,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    copy_limit(source, target, expected, MAX_FILE, cancel, progress)
+}
+pub fn copy_limit(
+    source: &Path,
+    target: &Path,
+    expected: &PackHashes,
+    limit: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    let mut input = open(source)?;
+    let length = input.metadata()?.len();
+    if length > limit {
+        return Err(error("packBudget", "文件超出整合包预算"));
+    }
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    let mut total = 0;
+    let result = (|| {
+        loop {
+            cancelled(cancel)?;
+            let n = input.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > length {
+                return Err(error("sourceChanged", "来源文件发生变化"));
+            }
+            output.write_all(&buffer[..n])?;
+            progress(total, length);
+        }
+        output.sync_all()?;
+        if total != length {
+            return Err(error("sourceChanged", "来源文件发生变化"));
+        }
+        Ok(())
+    })();
+    drop(output);
+    let result = result
+        .and_then(|()| verify_limit(target, expected, Some(length), limit, cancel).map(|_| ()));
+    if result.is_err() {
+        let _ = fs::remove_file(target);
+    }
+    result
+}
+pub fn child(root: &Path, path: &str) -> Result<PathBuf> {
+    Ok(root.join(relative(path)?))
+}
+pub fn mkdir_parents(root: &Path, path: &str) -> Result<Vec<fs::File>> {
+    let path = relative(path)?;
+    let mut guards = vec![
+        crate::storage::platform::directory_guard(root)
+            .map_err(|e| error("packPath", e.to_string()))?,
+    ];
+    let mut current = root.to_owned();
+    let components: Vec<_> = path.split('/').collect();
+    for part in &components[..components.len() - 1] {
+        current.push(part);
+        if !current.exists()
+            && let Err(failure) = fs::create_dir(&current)
+            && failure.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(failure.into());
+        }
+        guards.push(
+            crate::storage::platform::directory_guard(&current)
+                .map_err(|_| error("packPath", "目标目录包含链接或无效路径"))?,
+        );
+    }
+    Ok(guards)
+}
+pub fn inventory(root: &Path, cancel: &AtomicBool) -> Result<Vec<(String, PackHashes, u64)>> {
+    let mut result = vec![];
+    let mut pending = vec![root.to_owned()];
+    let mut count = 0usize;
+    let mut total = 0u64;
+    while let Some(dir) = pending.pop() {
+        cancelled(cancel)?;
+        let _guard = crate::storage::platform::directory_guard(&dir)
+            .map_err(|_| error("packPath", "目录包含链接或重解析点"))?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            count += 1;
+            if count > crate::adapters::modpack::MAX_ENTRIES {
+                return Err(error("packBudget", "文件数量超过预算"));
+            }
+            let metadata = fs::symlink_metadata(entry.path())?;
+            if metadata.file_type().is_symlink() {
+                return Err(error("packPath", "不支持符号链接"));
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else {
+                let name = entry
+                    .path()
+                    .strip_prefix(root)
+                    .map_err(|_| error("packPath", "文件越界"))?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                total = total
+                    .checked_add(metadata.len())
+                    .ok_or_else(|| error("packBudget", "目录大小溢出"))?;
+                if total > crate::adapters::modpack::MAX_EXPANDED {
+                    return Err(error("packBudget", "目录大小超出预算"));
+                }
+                let (h, n) = hashes(&entry.path(), cancel)?;
+                result.push((relative(&name)?, h, n));
+            }
+            if pending.len() + result.len() > crate::adapters::modpack::MAX_ENTRIES {
+                return Err(error("packBudget", "文件数量超过预算"));
+            }
+        }
+    }
+    result.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(result)
+}
