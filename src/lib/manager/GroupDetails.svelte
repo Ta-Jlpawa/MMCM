@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rearrange } from "../components/motion";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import Dropdown from "../components/Dropdown.svelte";
   import { groupLoaders, modSortOptions } from "./selectOptions";
@@ -98,8 +99,8 @@
       const left = libraryFile(a.fileId),
         right = libraryFile(b.fileId);
       return (left ? (editor.sort === "version" ? versions(left) : label(left)) : a.fileId).localeCompare(right ? (editor.sort === "version" ? versions(right) : label(right)) : b.fileId, "zh-CN");
-    }) as e}{@const f = libraryFile(e.fileId)}
-      <div class="file-row">
+    }) as e (e.fileId)}{@const f = libraryFile(e.fileId)}
+      <div class="file-row" animate:rearrange>
         <input
           type="checkbox"
           aria-label={`选择 ${f?.name || e.fileId}`}

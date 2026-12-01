@@ -5,6 +5,7 @@
   import Modal from "../components/Modal.svelte";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import PlatformSettings from "./PlatformSettings.svelte";
+  import TitleBar from "./TitleBar.svelte";
   import { type ModpackSession, pickPackFile } from "./modpackSession.svelte";
   import { modpackImportSettings } from "./modpackSettings";
   import { formatError } from "./errors";
@@ -544,6 +545,7 @@
 
 <Modal
   bind:open={issueOpen}
+  windowTitlebar={packWindowBar}
   dismissible={!importQuestion}
   title={importQuestion?.kind === "environment" ? "环境安装遇到问题"
     : importQuestion?.kind === "java" ? `准备 Java ${importQuestion.offer.major}`
@@ -612,7 +614,9 @@
   {/if}
   {#if importQuestion && session.error}<p class="banner error" role="alert">{session.error}</p>{/if}
 </Modal>
-<Modal bind:open={keyOpen} title="模组平台设置"><PlatformSettings /></Modal>
+<Modal bind:open={keyOpen} title="模组平台设置" windowTitlebar={packWindowBar}><PlatformSettings /></Modal>
+
+{#snippet packWindowBar()}<TitleBar section="整合包" />{/snippet}
 
 <style>
   .pack-page {

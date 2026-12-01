@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rearrange } from "../components/motion";
   import { onMount } from "svelte";
   import InfoHint from "../components/InfoHint.svelte";
   import {
@@ -85,7 +86,7 @@
 <ol class="source-priority" aria-label="下载源，从高到低">
   {#each $downloadSources?.priority ?? initialOrder as key, index (key)}
     {@const source = sources[key]}
-    <li class="appearance-setting source-row">
+    <li class="appearance-setting source-row" animate:rearrange>
       <div class="source-title">
         <strong id={`${id}-${key}`}>{source.label}</strong>
         <small>{source.supports}</small>

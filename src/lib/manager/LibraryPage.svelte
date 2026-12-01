@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { expand, reveal } from "../components/motion";
   import Dropdown from "../components/Dropdown.svelte";
   import { filterLoaders, modSortOptions } from "./selectOptions";
   import type { Snippet } from "svelte";
@@ -150,7 +151,7 @@
       </div>
     {/if}
     {#if model.view === "identity"}
-      {#each model.pageIdentities as key}
+      {#each model.pageIdentities as key (key)}
         <div class="identity-group">
           <button
             class="identity-heading"
@@ -163,64 +164,68 @@
             <span>{model.expanded.includes(key) ? "−" : "+"} {key}</span>
             <span>{model.identityFiles(key).length} 个文件</span>
           </button>
-          {#if model.expanded.includes(key)}{#each model.identityFiles(key) as f}{@render libraryRow(
-                f,
-              )}{/each}{/if}
+          {#if model.expanded.includes(key)}
+            <div class="identity-files" transition:expand>
+              {#each model.identityFiles(key) as f (f.id)}{@render libraryRow(f)}{/each}
+            </div>
+          {/if}
         </div>
       {/each}
     {:else}{#each model.pageFiles as f}{@render libraryRow(f)}{/each}{/if}
   </section>
   {#if model.detail}
-    <aside class="detail-panel">
-      <button class="text-button" onclick={() => (model.detail = null)}
-        >关闭详情</button
-      >
-      <h2>{label(model.detail)}</h2>
-      <p class="mono">{model.detail.name}</p>
-      <dl>
-        <dt>模组 ID</dt>
-        <dd>{ids(model.detail.mods).join(" / ") || "未知"}</dd>
-        <dt>版本</dt>
-        <dd>{versions(model.detail)}</dd>
-        <dt>MC 版本</dt>
-        <dd>{mc(model.detail)}</dd>
-        <dt>加载器</dt>
-        <dd>{loaderText(model.detail)}</dd>
-        <dt>内容 SHA-256</dt>
-        <dd class="mono">{model.detail.sha256}</dd>
-      </dl>
-      <p>直接依赖：{dependencyNames(model.detail).join("、") || "无声明"}</p>
-      <p>
-        直接嵌套模组：{model.detail.mods
-          .filter((m) => m.nestedPath && !m.nestedPath.includes("!/"))
-          .map((m) => m.name)
-          .join("、") || "无声明"}
-      </p>
-      <p>{displayed(model.detail).description || "无描述"}</p>
-      {#if model.detail.issues.length}
-        <p class="warning-text">{model.detail.issues.join(" · ")}</p>
-      {/if}{#each ids(model.detail.mods) as id}
-        <div class="tag-editor">
-          <label
-            >{id} 的标签<input
-              value={(tags[id] || []).join(", ")}
-              oninput={(e) => (model.tagDraft[id] = e.currentTarget.value)}
-            />
-          </label>
-          <button
-            disabled={busy}
-            onclick={() =>
-              propose({
-                kind: "tags",
-                modId: id,
-                tags: (model.tagDraft[id] ?? (tags[id] || []).join(", ")).split(
-                  /[,，]/,
-                ),
-              })}>保存标签</button
-          >
-        </div>
-      {/each}
-    </aside>
+    <div class="library-detail-space">
+      <aside class="detail-panel" transition:reveal={{ x: 9, y: 0 }}>
+        <button class="text-button" onclick={() => (model.detail = null)}
+          >关闭详情</button
+        >
+        <h2>{label(model.detail)}</h2>
+        <p class="mono">{model.detail.name}</p>
+        <dl>
+          <dt>模组 ID</dt>
+          <dd>{ids(model.detail.mods).join(" / ") || "未知"}</dd>
+          <dt>版本</dt>
+          <dd>{versions(model.detail)}</dd>
+          <dt>MC 版本</dt>
+          <dd>{mc(model.detail)}</dd>
+          <dt>加载器</dt>
+          <dd>{loaderText(model.detail)}</dd>
+          <dt>内容 SHA-256</dt>
+          <dd class="mono">{model.detail.sha256}</dd>
+        </dl>
+        <p>直接依赖：{dependencyNames(model.detail).join("、") || "无声明"}</p>
+        <p>
+          直接嵌套模组：{model.detail.mods
+            .filter((m) => m.nestedPath && !m.nestedPath.includes("!/"))
+            .map((m) => m.name)
+            .join("、") || "无声明"}
+        </p>
+        <p>{displayed(model.detail).description || "无描述"}</p>
+        {#if model.detail.issues.length}
+          <p class="warning-text">{model.detail.issues.join(" · ")}</p>
+        {/if}{#each ids(model.detail.mods) as id}
+          <div class="tag-editor">
+            <label
+              >{id} 的标签<input
+                value={(tags[id] || []).join(", ")}
+                oninput={(e) => (model.tagDraft[id] = e.currentTarget.value)}
+              />
+            </label>
+            <button
+              disabled={busy}
+              onclick={() =>
+                propose({
+                  kind: "tags",
+                  modId: id,
+                  tags: (model.tagDraft[id] ?? (tags[id] || []).join(", ")).split(
+                    /[,，]/,
+                  ),
+                })}>保存标签</button
+            >
+          </div>
+        {/each}
+      </aside>
+    </div>
   {/if}
 </div>
 {@render pagination()}

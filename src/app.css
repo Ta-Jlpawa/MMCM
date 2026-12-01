@@ -639,18 +639,17 @@ pre {
 }
 .desktop-dialog {
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: transparent;
+  border: 0;
   padding: 0;
   width: min(780px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
-  overflow: hidden;
-  box-shadow: 0 12px 40px #0003;
 }
-.desktop-dialog[open] {
-  display: flex;
-  flex-direction: column;
+.dialog-surface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px #0003;
 }
 .desktop-dialog::backdrop {
   background: #10242b88;
@@ -841,14 +840,5 @@ pre {
   }
   .dialog-body {
     padding: 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation: none !important;
-    transition: none !important;
   }
 }

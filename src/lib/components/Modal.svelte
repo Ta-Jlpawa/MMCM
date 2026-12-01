@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, type Snippet } from "svelte";
+  import { finishPageMotion } from "./motion";
   let {
     open = $bindable(false),
     title,
@@ -18,8 +19,10 @@
   let dialog: HTMLDialogElement;
   const id = $props.id();
   $effect(() => {
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      finishPageMotion();
+      dialog.showModal();
+    } else if (!open && dialog.open) dialog.close();
   });
   onDestroy(() => {
     if (dialog?.open) dialog.close();
@@ -28,7 +31,9 @@
 
 <dialog
   bind:this={dialog}
-  class="desktop-dialog"
+  class="desktop-dialog motion-dialog"
+  class:with-window-bar={!!windowTitlebar}
+  inert={!open}
   aria-labelledby={id}
   oncancel={(event) => {
     if (busy || !dismissible) event.preventDefault();
@@ -38,20 +43,40 @@
     if (!dialog.open) open = false;
   }}
 >
-  <header class="dialog-heading">
-    <h2 {id}>{title}</h2>
-    {#if dismissible}
-      <button
-        disabled={busy}
-        onclick={() => {
-          open = false;
-        }}
-        aria-label={`关闭${title}`}>关闭</button
-      >
-    {/if}
-  </header>
-  <div class="dialog-body">{@render children()}</div>
+  <div class="dialog-surface">
+    <header class="dialog-heading">
+      <h2 {id}>{title}</h2>
+      {#if dismissible}
+        <button
+          disabled={busy}
+          onclick={() => {
+            open = false;
+          }}
+          aria-label={`关闭${title}`}>关闭</button
+        >
+      {/if}
+    </header>
+    <div class="dialog-body">{@render children()}</div>
+  </div>
   {#if open && windowTitlebar}
     <div class="modal-window-bar">{@render windowTitlebar()}</div>
   {/if}
 </dialog>
+
+<style>
+  .desktop-dialog {
+    overflow: visible;
+  }
+  .dialog-surface {
+    display: flex;
+    flex-direction: column;
+    max-height: inherit;
+    overflow: hidden;
+  }
+  .dialog-heading {
+    flex-shrink: 0;
+  }
+  .dialog-body {
+    min-height: 0;
+  }
+</style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fly } from "svelte/transition";
+  import { rearrange, reveal } from "./motion";
   import { toasts, dismissToast } from "./toasts";
 </script>
 
@@ -9,7 +9,8 @@
       class="toast"
       data-tone={toast.tone}
       role="status"
-      transition:fly={{ y: 12, duration: 160 }}
+      transition:reveal
+      animate:rearrange
     >
       <span>{toast.text}</span>
       <button aria-label="关闭提示" onclick={() => dismissToast(toast.id)}
@@ -62,10 +63,5 @@
     min-width: 36px;
     min-height: 36px;
     padding: 2px;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .toast {
-      transform: none !important;
-    }
   }
 </style>

@@ -43,9 +43,10 @@
     color: var(--muted);
     background: transparent;
     transition:
-      background-color 160ms ease,
-      color 160ms ease,
-      border-color 160ms ease;
+      background-color var(--motion-menu) var(--motion-ease-out),
+      color var(--motion-menu) var(--motion-ease-out),
+      border-color var(--motion-menu) var(--motion-ease-out),
+      scale var(--motion-feedback) var(--motion-ease-out);
   }
   .action-icon:hover:not(:disabled),
   .action-icon:focus-visible {
@@ -58,6 +59,9 @@
     color: var(--danger);
     background: var(--danger-bg);
     border-color: var(--danger);
+  }
+  .action-icon:active:not(:disabled) {
+    scale: var(--motion-press);
   }
   svg {
     width: 19px;

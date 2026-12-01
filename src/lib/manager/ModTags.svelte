@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { finishPageMotion } from "../components/motion";
   let { items }: { items: { text: string; kind: string }[] } = $props();
   let region: HTMLSpanElement, ruler: HTMLSpanElement, popup: HTMLSpanElement;
   let visible = $state(0),
@@ -46,11 +47,20 @@
     event.preventDefault();
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    popup.togglePopover();
     if (popup.matches(":popover-open")) {
-      popup.style.left = `${Math.max(12, Math.min(rect.left, innerWidth - popup.offsetWidth - 12))}px`;
-      popup.style.top = `${Math.max(12, Math.min(rect.bottom + 6, innerHeight - popup.offsetHeight - 12))}px`;
+      popup.hidePopover();
+      return;
     }
+    finishPageMotion();
+    popup.showPopover();
+    const height = popup.offsetHeight;
+    const below = innerHeight - rect.bottom - 18;
+    const above = rect.top - 18;
+    const upwards = height > below && above > below;
+    const top = upwards ? rect.top - height - 6 : rect.bottom + 6;
+    popup.dataset.motionSide = upwards ? "above" : "below";
+    popup.style.left = `${Math.max(12, Math.min(rect.left, innerWidth - popup.offsetWidth - 12))}px`;
+    popup.style.top = `${Math.max(12, Math.min(top, innerHeight - height - 12))}px`;
   }
 </script>
 
@@ -75,10 +85,11 @@
 </span>
 <span
   {id}
-  class="tag-popup"
+  class="tag-popup motion-popover"
+  inert={!opened}
   popover="auto"
   bind:this={popup}
-  ontoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
+  onbeforetoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
 >
   <span class="tag-popup-title">全部标签</span>
   {#each items as item}<span class={`mod-tag tag-${item.kind}`}

@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 import App from "./lib/manager/Manager.svelte";
 import "./lib/manager/manager.css";
+import "./lib/components/motion.css";
 
 const target = document.getElementById("app");
 if (!target) throw new Error("APP_ROOT_MISSING");

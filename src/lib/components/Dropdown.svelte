@@ -1,5 +1,6 @@
 <script lang="ts" generics="T extends DropdownValue">
   import { tick } from "svelte";
+  import { finishPageMotion } from "./motion";
   import type {
     DropdownGroup,
     DropdownOption,
@@ -97,10 +98,12 @@
     return `${id}-option-${positions.get(value)}`;
   }
   function position() {
+    if (!popup.matches(":popover-open")) return;
     const rect = trigger.getBoundingClientRect();
     const below = innerHeight - rect.bottom - 16,
       above = rect.top - 16;
     const upwards = below < (searchable ? 260 : 180) && above > below;
+    popup.dataset.motionSide = upwards ? "above" : "below";
     const room = upwards ? above : below;
     const width = Math.min(
       Math.max(rect.width, searchable ? (groups.length ? 300 : 240) : 154),
@@ -112,16 +115,16 @@
     popup.style.top = `${upwards ? rect.top - popup.offsetHeight - 6 : rect.bottom + 6}px`;
   }
   async function open(last = false) {
-    if (opened) {
+    if (popup.matches(":popover-open")) {
       close();
       return;
     }
     if (disabled) return;
+    finishPageMotion();
     query = "";
     active = navigable.find((option) => option.value === value)?.value;
     if (active === undefined) active = navigable.at(last ? -1 : 0)?.value;
     popup.showPopover();
-    opened = true;
     onopen?.();
     await tick();
     if (!opened) return;
@@ -131,7 +134,6 @@
   }
   function close(focus = true) {
     popup.hidePopover();
-    opened = false;
     if (focus) trigger.focus({ preventScroll: true });
   }
   function choose(option: DropdownOption<T>) {
@@ -216,11 +218,12 @@
   <div
     bind:this={popup}
     id={`${id}-popup`}
-    class="dropdown-popup"
+    class="dropdown-popup motion-popover"
+    inert={!opened}
     popover="auto"
     role={searchable ? "dialog" : "presentation"}
     aria-label={searchable ? `${label}选择` : undefined}
-    ontoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
+    onbeforetoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
   >
     {#if searchable}
       <div class="dropdown-search">
@@ -343,9 +346,13 @@
     fill: none;
     stroke: currentColor;
     stroke-width: 1.5;
+    transition: rotate var(--motion-menu) var(--motion-ease-out);
   }
   .dropdown-trigger[aria-expanded="true"] {
     border-color: var(--accent);
+  }
+  .dropdown-trigger[aria-expanded="true"] svg {
+    rotate: 180deg;
   }
   .dropdown-popup {
     position: fixed;
@@ -358,13 +365,14 @@
     border: 1px solid var(--line, var(--border));
     border-radius: 12px;
     box-shadow: var(--shadow, 0 8px 28px #0003);
+    flex-direction: column;
   }
   .dropdown-popup:popover-open {
     display: flex;
-    flex-direction: column;
   }
   .dropdown-search {
     padding: 8px;
+    flex-shrink: 0;
     display: grid;
     gap: 5px;
     border-bottom: 1px solid var(--line, var(--border));

@@ -1,4 +1,5 @@
 :root {
+  --titlebar-height: 40px;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: var(--ink);
   color-scheme: light;
@@ -85,7 +86,11 @@ button {
   background: var(--surface);
   color: var(--ink);
   padding: 7px 12px;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background-color var(--motion-feedback) var(--motion-ease-out),
+    border-color var(--motion-feedback) var(--motion-ease-out),
+    color var(--motion-feedback) var(--motion-ease-out),
+    scale var(--motion-feedback) var(--motion-ease-out);
 }
 button:hover:not(:disabled) {
   background: var(--hover);
@@ -110,6 +115,9 @@ textarea:focus-visible {
 .primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+}
+.primary:active:not(:disabled) {
+  scale: var(--motion-press);
 }
 input,
 select,
@@ -167,7 +175,7 @@ small {
 .manager-shell {
   display: grid;
   grid-template-columns: 184px minmax(0, 1fr);
-  grid-template-rows: 40px minmax(0, 1fr);
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--canvas);
@@ -216,7 +224,7 @@ small {
   color: var(--ink);
   font-weight: 650;
 }
-.navigation nav button.active::before {
+.navigation nav button::before {
   content: "";
   position: absolute;
   left: 0;
@@ -224,6 +232,13 @@ small {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
+  opacity: 0;
+  scale: 1 0.45;
+  transition: opacity var(--motion-menu) ease, scale var(--motion-menu) var(--motion-ease-out);
+}
+.navigation nav button.active::before {
+  opacity: 1;
+  scale: 1;
 }
 .navigation nav button.active svg {
   color: var(--accent);
@@ -308,15 +323,20 @@ main {
   max-width: 180px;
 }
 .workspace {
+  --library-detail-width: 280px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0px);
+  column-gap: 0;
+  transition:
+    grid-template-columns var(--motion-layout) var(--motion-ease-layout),
+    column-gap var(--motion-layout) var(--motion-ease-layout);
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 .workspace.with-detail {
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--library-detail-width));
+  column-gap: 14px;
 }
 .file-panel,
 .editor-panel {
@@ -457,11 +477,11 @@ button.tag-more {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow);
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .tag-popup:popover-open {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 .tag-popup-title {
   flex-basis: 100%;
@@ -533,6 +553,7 @@ button.tag-more {
   text-align: left;
 }
 .detail-panel {
+  min-width: 0;
   padding: 17px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -541,6 +562,15 @@ button.tag-more {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.library-detail-space {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.library-detail-space > .detail-panel {
+  width: var(--library-detail-width);
+  height: 100%;
 }
 .text-button {
   align-self: flex-end;
@@ -752,7 +782,7 @@ dd {
   border-radius: 9px;
   color: var(--ink);
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
 }
 .theme-option:hover {
   background: var(--soft);
@@ -810,9 +840,13 @@ dd {
   max-width: min(760px, calc(100vw - 40px));
   width: 680px;
   max-height: calc(100dvh - 50px);
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+}
+.dialog-surface {
   border: 1px solid var(--line);
   border-radius: 15px;
-  color: var(--ink);
   background: var(--surface);
   box-shadow: var(--shadow);
 }
@@ -995,7 +1029,7 @@ textarea {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: stretch;
   border-bottom: 1px solid var(--line);
-  transition: background-color 140ms ease;
+  transition: background-color var(--motion-feedback) ease;
 }
 .entity-item:last-child { border-bottom: 0; }
 .entity-item .entity-row { min-width: 0; border-bottom: 0; }
@@ -1177,15 +1211,20 @@ textarea {
   .navigation {
     padding: 18px 9px;
   }
-  .workspace.with-detail {
+  .workspace, .workspace.with-detail {
     grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
   }
-  .detail-panel {
+  .library-detail-space {
+    display: contents;
+  }
+  .library-detail-space > .detail-panel {
     position: fixed;
     right: 20px;
     top: 80px;
     bottom: 35px;
     width: 300px;
+    height: auto;
     background: var(--surface);
     z-index: 2;
   }
@@ -1200,13 +1239,6 @@ textarea {
     max-width: 110px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    transition: none !important;
-    animation: none !important;
-  }
-}
-
 /* 原生窗口提供桌面模糊；分区叠层控制磨砂深浅，不把 CSS 当作桌面采样器。 */
 :root {
   --titlebar-bg: var(--sidebar);
@@ -1347,7 +1379,7 @@ button.switch[aria-checked="true"]:hover:not(:disabled) {
   border-radius: 50%;
   background: white;
   box-shadow: 0 1px 3px #0003;
-  transition: transform 0.15s ease;
+  transition: transform var(--motion-menu) var(--motion-ease-out);
 }
 .switch[aria-checked="true"] span {
   transform: translateX(20px);
@@ -1409,18 +1441,21 @@ button.switch[aria-checked="true"]:hover:not(:disabled) {
   top: 0;
   left: 0;
   right: 0;
-  height: 40px;
+  height: var(--titlebar-height);
 }
 .modal-window-bar .titlebar {
-  height: 40px;
+  height: 100%;
 }
-html:has(.modal-window-bar) .manager-shell > .titlebar {
+html:has(dialog[open] .modal-window-bar) .manager-shell > .titlebar {
   visibility: hidden;
 }
-.desktop-dialog:has(.modal-window-bar) {
+.desktop-dialog.with-window-bar::backdrop {
+  top: var(--titlebar-height);
+}
+.desktop-dialog.with-window-bar {
   max-height: calc(100dvh - 90px);
 }
-.desktop-dialog:has(.modal-window-bar) .dialog-body {
+.desktop-dialog.with-window-bar .dialog-body {
   max-height: calc(100dvh - 185px);
 }
 

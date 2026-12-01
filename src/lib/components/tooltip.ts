@@ -1,4 +1,5 @@
 import type { Action } from "svelte/action";
+import { motionDuration } from "./motion";
 import "./tooltip.css";
 
 type Hint = { node: HTMLElement; text: string };
@@ -51,11 +52,7 @@ function fade(visible: boolean) {
   const token = ++revision;
   const opacity = getComputedStyle(element).opacity;
   animation?.cancel();
-  const duration = matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? 0
-    : visible
-      ? 150
-      : 120;
+  const duration = motionDuration(visible ? "menu" : "feedback");
   animation = element.animate([{ opacity }, { opacity: visible ? 1 : 0 }], {
     duration,
     easing: "ease-out",

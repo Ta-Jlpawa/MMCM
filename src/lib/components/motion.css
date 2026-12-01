@@ -1,0 +1,172 @@
+:root {
+  --motion-feedback: 120ms;
+  --motion-menu: 175ms;
+  --motion-exit: 145ms;
+  --motion-surface: 235ms;
+  --motion-page-out: 115ms;
+  --motion-page-in: 150ms;
+  --motion-layout: 265ms;
+  --motion-panel: 240ms;
+  --motion-press: 0.965;
+  --motion-ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
+  --motion-ease-layout: cubic-bezier(0.25, 0.65, 0.25, 1);
+}
+
+/* 主内容独立过渡，标题栏和侧边导航不进入快照。 */
+@supports (view-transition-name: mmcm-page) {
+  :root:active-view-transition {
+    view-transition-name: none;
+  }
+  [data-motion-page] {
+    view-transition-name: mmcm-page;
+  }
+  ::view-transition {
+    pointer-events: none;
+  }
+  ::view-transition-group(mmcm-page) {
+    animation: none;
+  }
+  ::view-transition-image-pair(mmcm-page) {
+    overflow: clip;
+  }
+  ::view-transition-old(mmcm-page) {
+    mix-blend-mode: normal;
+    animation: mmcm-page-out var(--motion-page-out) var(--motion-ease-layout) both;
+  }
+  ::view-transition-new(mmcm-page) {
+    opacity: 0;
+    mix-blend-mode: normal;
+    /* 延迟期间保持不可见，等旧页面完全退场后再进入。 */
+    animation: mmcm-page-in var(--motion-page-in) var(--motion-ease-out) var(--motion-page-out) both;
+  }
+}
+
+@keyframes mmcm-page-out {
+  to { opacity: 0; transform: translateX(calc(-12px * var(--motion-page-direction, 1))); }
+}
+@keyframes mmcm-page-in {
+  from { opacity: 0; transform: translateX(calc(16px * var(--motion-page-direction, 1))); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes mmcm-first-page {
+  from { opacity: 0.55; }
+}
+
+[data-motion-page] {
+  animation: mmcm-first-page var(--motion-page-in) var(--motion-ease-out) backwards;
+}
+
+@keyframes mmcm-appear {
+  from { opacity: 0; translate: 0 7px; }
+}
+
+.motion-appear {
+  animation: mmcm-appear var(--motion-surface) var(--motion-ease-out) backwards;
+}
+
+/* 离开时只保留层的绘制，原生开关立即处理焦点、Esc 和外部点击。 */
+@supports (overlay: auto) and (transition-behavior: allow-discrete) {
+  .motion-dialog {
+    transition:
+      display var(--motion-exit) allow-discrete,
+      overlay var(--motion-exit) allow-discrete;
+  }
+  .motion-dialog::backdrop {
+    opacity: 0;
+    transition:
+      opacity var(--motion-exit) ease-in,
+      display var(--motion-exit) allow-discrete,
+      overlay var(--motion-exit) allow-discrete;
+  }
+  /* 外框和内容一起进出，窗口标题栏保持独立。 */
+  .motion-dialog > .dialog-surface {
+    opacity: 0;
+    translate: 0 6px;
+    transition:
+      opacity var(--motion-exit) ease-in,
+      translate var(--motion-exit) ease-in;
+  }
+  .motion-dialog[open]::backdrop,
+  .motion-dialog[open] > .dialog-surface {
+    opacity: 1;
+    transition-duration: var(--motion-surface);
+    transition-timing-function: var(--motion-ease-out);
+  }
+  .motion-dialog:not([open]),
+  .motion-dialog:not([open])::backdrop {
+    pointer-events: none;
+  }
+  .motion-dialog[open] > .dialog-surface {
+    translate: none;
+  }
+
+  .motion-popover {
+    --motion-menu-offset: -5px;
+    opacity: 0;
+    translate: 0 var(--motion-menu-offset);
+    transition:
+      opacity var(--motion-exit) ease-in,
+      translate var(--motion-exit) ease-in,
+      display var(--motion-exit) allow-discrete,
+      overlay var(--motion-exit) allow-discrete;
+  }
+  .motion-popover[data-motion-side="above"] {
+    --motion-menu-offset: 5px;
+  }
+  .motion-popover:popover-open {
+    opacity: 1;
+    translate: 0;
+    transition-duration: var(--motion-menu);
+    transition-timing-function: var(--motion-ease-out);
+  }
+  .motion-popover:not(:popover-open) {
+    pointer-events: none;
+  }
+
+  @starting-style {
+    .motion-dialog[open]::backdrop {
+      opacity: 0;
+    }
+    .motion-dialog[open] > .dialog-surface {
+      opacity: 0;
+      translate: 0 6px;
+    }
+    .motion-popover:popover-open {
+      opacity: 0;
+      translate: 0 var(--motion-menu-offset);
+    }
+  }
+}
+
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  details {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    transition:
+      block-size var(--motion-layout) var(--motion-ease-layout),
+      opacity var(--motion-menu) ease,
+      content-visibility var(--motion-layout) allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+  /* 内边距随表单一起展开，摘要本身保持原位。 */
+  .instance-information[open] summary { margin-bottom: 0; }
+  .instance-information > .form-grid { padding-block-start: 14px; }
+}
+
+@keyframes mmcm-refresh {
+  to { rotate: 1turn; }
+}
+
+.refresh-button[aria-busy="true"] svg {
+  animation: mmcm-refresh 800ms linear infinite;
+}
+

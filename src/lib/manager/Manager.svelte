@@ -18,6 +18,7 @@
   import { formatError } from "./errors";
   import type { ApplyMode, InstanceActionKind } from "../generated/Commands";
   import { tooltip } from "../components/tooltip";
+  import { changePage, expand, finishPageMotion, motionDuration, rearrange } from "../components/motion";
   import { onMount, tick } from "svelte";
   import { cubicOut } from "svelte/easing";
   import Modal from "../components/Modal.svelte";
@@ -64,6 +65,9 @@
   let section = $state<
     "library" | "groups" | "instances" | "modpacks" | "settings"
   >("library");
+  let overview: HTMLDivElement;
+  let navigationRequest = 0;
+  let refreshing = $state(false);
   let busy = $state(false),
     message = $state(""),
     error = $state("");
@@ -319,9 +323,7 @@
     const overview =
       node.parentElement?.querySelector<HTMLElement>(".overview");
     return {
-      duration: matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? 0
-        : 240,
+      duration: motionDuration("panel"),
       easing: cubicOut,
       tick: (progress: number) => {
         // 只裁掉被滑入面板覆盖的区域，保留尚未被覆盖的列表。
@@ -341,6 +343,7 @@
     groupSaveMessage = null;
   }
   function openPanel(kind: typeof panel) {
+    finishPageMotion();
     resetGroupSaveMessage();
     panelOrigin = document.activeElement as HTMLElement;
     panel = kind;
@@ -491,10 +494,22 @@
   }
   async function refresh() {
     clearIconMemory();
-    await perform(() => load(true));
+    await perform(async () => {
+      refreshing = true;
+      try {
+        await load(true);
+      } finally {
+        refreshing = false;
+      }
+    });
   }
   async function navigate(next: typeof section, exportGroup = "") {
-    if (migrationBlocked || packExportCommitting || next === section) return;
+    if (migrationBlocked || packExportCommitting) return;
+    const request = ++navigationRequest;
+    if (next === section) {
+      finishPageMotion();
+      return;
+    }
     if (section === "modpacks" && !keepPackImport && packPage && !(await packPage.leave())) return;
     if (next === "modpacks" && exportGroup && keepPackImport && packPage) {
       if (packSession.running) notify("整合包正在导入，结束后可导出。");
@@ -503,18 +518,24 @@
         await tick();
       }
     }
-    packGroup = exportGroup;
-    onlineOpen = false;
-    recordsOpen = false;
-    resetGroupSaveMessage();
-    panel = "";
-    browser.close();
-    section = next;
-    libraryBrowser.search = "";
-    libraryBrowser.page = 0;
-    selectedPaths = [];
-    message = "";
-    if (next === "instances") void loadCounts();
+    if (request !== navigationRequest) return;
+    const order = Object.keys(titles);
+    const direction = order.indexOf(next) < order.indexOf(section) ? -1 : 1;
+    await changePage(overview, direction, () => {
+      if (request !== navigationRequest) return;
+      packGroup = exportGroup;
+      onlineOpen = false;
+      recordsOpen = false;
+      resetGroupSaveMessage();
+      panel = "";
+      browser.close();
+      section = next;
+      libraryBrowser.search = "";
+      libraryBrowser.page = 0;
+      selectedPaths = [];
+      message = "";
+    });
+    if (request === navigationRequest && next === "instances") void loadCounts();
   }
   function openDialog(kind: string) {
     dialog = kind;
@@ -1012,11 +1033,11 @@
     </nav>
   </aside>
   <main>
-    <div class="overview" inert={panel !== ""}>
+    <div class="overview" data-motion-page bind:this={overview} inert={panel !== ""}>
       <header class="page-header">
         <h1>{titles[section]}</h1>
         {#if section !== "modpacks" && section !== "settings"}
-          <button class="refresh-button" disabled={busy} onclick={refresh}>
+          <button class="refresh-button" aria-busy={refreshing} disabled={busy} onclick={refresh}>
             <svg viewBox="0 0 20 20" aria-hidden="true"
               ><path d="M16 8a6 6 0 1 0 .3 4M16 4v4h-4" /></svg
             >
@@ -1057,8 +1078,8 @@
         <section class="file-panel entity-list" aria-label="Mod 组列表">
           {#each data.groups
             .slice()
-            .sort( (a, b) => (libraryBrowser.sort === "version" ? a.entries.length - b.entries.length : a.name.localeCompare(b.name, "zh-CN")) ) as g}
-            <div class="entity-item">
+            .sort( (a, b) => (libraryBrowser.sort === "version" ? a.entries.length - b.entries.length : a.name.localeCompare(b.name, "zh-CN")) ) as g (g.id)}
+            <div class="entity-item" animate:rearrange>
               <button
                 class="entity-row"
                 disabled={busy}
@@ -1125,7 +1146,7 @@
         </div>
         <section class="file-panel entity-list" aria-label="游戏实例列表">
           {#if instanceView === "roots"}
-            {#each gameRoots as root}
+            {#each gameRoots as root (root.id)}
               <button
                 class="root-heading"
                 aria-expanded={expandedRoots.includes(root.id)}
@@ -1147,12 +1168,14 @@
                 >
               </button>
               {#if expandedRoots.includes(root.id)}
-                {#each sortedInstances.filter( (i) => root.instanceIds.includes(i.id) ) as i}{@render instanceRow(
+                <div class="root-instances" transition:expand>
+                  {#each sortedInstances.filter((i) => root.instanceIds.includes(i.id)) as i (i.id)}{@render instanceRow(
                     i,
                   )}{/each}
-                {#if !root.instanceIds.length}<p class="empty">
+                  {#if !root.instanceIds.length}<p class="empty">
                     此目录暂无已登记实例，可在游戏目录管理中重新扫描。
                   </p>{/if}
+                </div>
               {/if}
             {/each}
             {#if sortedInstances.some((i) => !groupedIds.has(i.id))}
@@ -1207,7 +1230,7 @@
           {@render notices()}
           {#if groupSaveMessage}
             <div
-              class="banner"
+              class="banner motion-appear"
               class:error={groupSaveMessage.failed}
               role={groupSaveMessage.failed ? "alert" : "status"}
             >
@@ -1315,7 +1338,7 @@
     {@const view = packSession.view}
     {@const totalBytes = view?.download ? view.download.totalBytes : view?.totalBytes}
     <button
-      class="background-pack"
+      class="background-pack motion-appear"
       type="button"
       aria-label="返回整合包导入"
       disabled={busy || migrationBlocked}
@@ -1337,13 +1360,13 @@
 
 {#snippet notices()}
   {#if error}
-    <div class="banner error" role="alert">
+    <div class="banner error motion-appear" role="alert">
       {error}
       <button onclick={() => (error = "")} aria-label="关闭错误">×</button>
     </div>
   {/if}
   {#if message}
-    <div class="banner" role="status">
+    <div class="banner motion-appear" role="status">
       {message}
       <button onclick={() => (message = "")} aria-label="关闭提示">×</button>
     </div>
