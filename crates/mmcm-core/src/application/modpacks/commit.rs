@@ -5,7 +5,7 @@ use super::{
         InstalledEnvironment, compatible_asset_index, component, is_asset_index, loader_profile_id,
         read_json, validate_loader_profile,
     },
-    files,
+    files::{self, FileStamp},
     http::PackHttp,
     parallel,
     recovery::Recovery,
@@ -23,28 +23,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
-    time::SystemTime,
 };
-
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    identity: String,
-    modified: SystemTime,
-    bytes: u64,
-    changed: Option<i64>,
-}
-
-impl FileStamp {
-    fn read(file: &fs::File) -> Result<Self> {
-        let metadata = file.metadata()?;
-        Ok(Self {
-            identity: platform::identity(file)?,
-            modified: metadata.modified()?,
-            bytes: metadata.len(),
-            changed: platform::file_change_time(file),
-        })
-    }
-}
 
 fn verification_workers() -> usize {
     std::thread::available_parallelism()

@@ -253,7 +253,7 @@
           {#if session.plan?.sourceDirectory}
             <p class="path" title={session.plan.sourceDirectory}>{session.plan.sourceDirectory}</p>
           {:else}
-            <p class="muted">支持 Modrinth .mrpack 与 CurseForge .zip</p>
+            <p class="muted">支持 .mrpack 和 .zip，按包内清单识别 Modrinth 或 CurseForge 格式</p>
           {/if}
         </div>
         <button class:primary={!session.plan} disabled={locked} onclick={pickImport}>
@@ -381,6 +381,11 @@
         {#if session.plan.blockers.length}
           <div class="banner error" role="alert">
             {#each session.plan.blockers as blocker}<p>{blocker}</p>{/each}
+          </div>
+        {/if}
+        {#if mode === "import" && session.plan.warnings.length}
+          <div class="banner">
+            {#each session.plan.warnings as warning}<p>{warning}</p>{/each}
           </div>
         {/if}
         {#if mode !== "import"}

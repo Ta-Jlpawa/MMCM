@@ -18,6 +18,53 @@ pub struct ExportSource {
     pub hashes: PackHashes,
     pub bytes: u64,
 }
+
+#[derive(Clone)]
+pub(super) struct ImportArchive {
+    pub(super) path: PathBuf,
+    proof: SourceProof,
+}
+#[derive(Clone)]
+enum SourceProof {
+    Stamp(files::FileStamp),
+    Digest(String),
+}
+impl ImportArchive {
+    pub(super) fn inspect(path: PathBuf) -> Result<(Self, PackDefinition)> {
+        let mut file = files::open(&path)?;
+        let pack = modpack::parse(&mut file, String::new())?;
+        // 预览结束即释放文件；无法可靠识别变化的文件系统按完整摘要绑定。
+        let proof = match files::FileStamp::read(&file) {
+            Ok(stamp) if stamp.changed.is_some() => SourceProof::Stamp(stamp),
+            _ => SourceProof::Digest(files::archive_sha256(
+                &mut file,
+                &AtomicBool::new(false),
+                |_, _| {},
+            )?),
+        };
+        Ok((Self { path, proof }, pack))
+    }
+    pub(super) fn verify(
+        &self,
+        cancel: &AtomicBool,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<(fs::File, String)> {
+        let mut file = files::open(&self.path)?;
+        let changed = || error("sourceChanged", "整合包来源文件已变化，请重新选择");
+        if let SourceProof::Stamp(expected) = &self.proof
+            && &files::FileStamp::read(&file)? != expected
+        {
+            return Err(changed());
+        }
+        let hash = files::archive_sha256(&mut file, cancel, progress)?;
+        if let SourceProof::Digest(expected) = &self.proof
+            && expected != &hash
+        {
+            return Err(changed());
+        }
+        Ok((file, hash))
+    }
+}
 #[derive(Debug, Clone)]
 pub struct DirectorySnapshot {
     pub root: PathBuf,
@@ -384,13 +431,19 @@ pub fn extract(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
     let mut input = files::open(archive)?;
-    let (hash, _) = files::digest_limit(&mut input, modpack::MAX_ARCHIVE, cancel, &mut |_, _| {})?;
-    if hash.sha256.as_deref() != Some(expected_sha256) {
+    if files::archive_sha256(&mut input, cancel, |_, _| {})? != expected_sha256 {
         return Err(error("sourceChanged", "整合包来源文件已变化"));
     }
-    use std::io::{Seek, SeekFrom};
-    input.seek(SeekFrom::Start(0))?;
-    let mut zip = zip::ZipArchive::new(input).map_err(zip_error)?;
+    extract_entries(input, entries, target, cancel, progress)
+}
+pub(super) fn extract_entries(
+    input: fs::File,
+    entries: &[PackFile],
+    target: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(input)).map_err(zip_error)?;
     let total = entries
         .iter()
         .filter(|f| matches!(f.source, PackFileSource::Embedded { .. }))

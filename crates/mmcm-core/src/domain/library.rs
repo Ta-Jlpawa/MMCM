@@ -75,6 +75,7 @@ pub struct LibraryCatalog {
 pub struct InstanceDirectorySnapshot {
     pub revision: u32,
     pub instances: Vec<ManagedInstance>,
+    #[serde(default)]
     pub game_roots: Vec<ManagedGameRoot>,
 }
 

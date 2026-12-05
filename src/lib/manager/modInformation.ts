@@ -1,6 +1,9 @@
 import type { LibraryFile, InstanceFile } from "../generated/Library";
 import type { ModInformation, FileOnlineInfo } from "../generated/Online";
 
+export const compareNames = new Intl.Collator("zh-CN").compare;
+export const compareVersions = new Intl.Collator().compare;
+
 // 正常展示使用后端已保存信息；首次批量请求返回前以已保存的本地声明占位。
 export function modInformation(
   file: LibraryFile | InstanceFile,

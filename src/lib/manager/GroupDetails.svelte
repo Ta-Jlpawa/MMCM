@@ -5,6 +5,7 @@
   import { groupLoaders, modSortOptions } from "./selectOptions";
   import ModFileInfo from "./ModFileInfo.svelte";
   import ModVersions from "./ModVersions.svelte";
+  import { compareNames } from "./modInformation";
   import type { GroupEditor } from "./groupEditor.svelte";
   import { createLibraryBrowser } from "./libraryBrowser.svelte";
   import type { ModGroup } from "../generated/Library";
@@ -47,6 +48,13 @@
   const groupReady = (g: ModGroup) =>
     ["fabric", "forge", "neoForge"].includes(g.loader) &&
     !!g.minecraftVersion?.trim();
+  const members = $derived.by(() => {
+    const keyFor = editor.sort === "version" ? versions : label;
+    return editor.draft.entries.map(entry => {
+      const file = libraryFile(entry.fileId);
+      return { entry, file, key: file ? keyFor(file) : entry.fileId };
+    }).sort((a, b) => compareNames(a.key, b.key));
+  });
 </script>
 
 <div class="editor-panel">
@@ -95,11 +103,7 @@
     />
   </div>
   <div class="group-files">
-    {#each editor.draft.entries.slice().sort((a, b) => {
-      const left = libraryFile(a.fileId),
-        right = libraryFile(b.fileId);
-      return (left ? (editor.sort === "version" ? versions(left) : label(left)) : a.fileId).localeCompare(right ? (editor.sort === "version" ? versions(right) : label(right)) : b.fileId, "zh-CN");
-    }) as e (e.fileId)}{@const f = libraryFile(e.fileId)}
+    {#each members as { entry: e, file: f } (e.fileId)}
       <div class="file-row" animate:rearrange>
         <input
           type="checkbox"

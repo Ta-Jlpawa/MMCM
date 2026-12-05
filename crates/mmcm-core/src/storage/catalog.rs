@@ -2,7 +2,7 @@
 use super::{PortablePaths, platform};
 use crate::domain::*;
 use rusqlite::{Connection, params};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
     sync::{Arc, Mutex},
@@ -11,9 +11,9 @@ use std::{
 
 const FORMAT: u32 = 1;
 type Result<T> = std::result::Result<T, CommandError>;
-struct Document {
+struct Document<T> {
     format_version: u32,
-    catalog: LibraryCatalog,
+    catalog: T,
 }
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,7 +49,7 @@ impl CatalogStore {
         c.busy_timeout(Duration::from_secs(3))?;
         Ok(c)
     }
-    fn document(&self) -> Result<Option<Document>> {
+    fn document<T: DeserializeOwned>(&self) -> Result<Option<Document<T>>> {
         let now = Instant::now();
         // 格式版本独立保存，避免 serde flatten 缓冲整份目录后再次解析。
         let (raw,version): (Option<String>,Option<String>) = self.connection()?.query_row(
@@ -70,7 +70,7 @@ impl CatalogStore {
         let document = raw
             .as_ref()
             .map(|r| {
-                serde_json::from_str::<LibraryCatalog>(r).map(|catalog| Document {
+                serde_json::from_str(r).map(|catalog| Document {
                     format_version,
                     catalog,
                 })
@@ -83,6 +83,9 @@ impl CatalogStore {
         Ok(document)
     }
     pub fn snapshot(&self) -> Result<LibraryCatalog> {
+        self.read_snapshot()
+    }
+    fn read_snapshot<T: DeserializeOwned>(&self) -> Result<T> {
         self.document()?
             .map(|d| d.catalog)
             .ok_or_else(|| CommandError::new("catalogMissing", "主目录尚未初始化"))
@@ -108,12 +111,8 @@ impl CatalogStore {
         metrics
     }
     pub fn directories(&self) -> Result<InstanceDirectorySnapshot> {
-        let c = self.snapshot()?;
-        Ok(InstanceDirectorySnapshot {
-            revision: c.revision,
-            instances: c.instances,
-            game_roots: c.game_roots,
-        })
+        // 忽略模组库和分组字段，只为实例登记信息分配内存。
+        self.read_snapshot()
     }
     pub fn group(&self, id: &str) -> Result<Option<ModGroup>> {
         Ok(self.snapshot()?.groups.into_iter().find(|g| g.id == id))

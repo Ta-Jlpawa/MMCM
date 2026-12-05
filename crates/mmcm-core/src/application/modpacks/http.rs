@@ -29,6 +29,7 @@ pub enum DownloadKind {
     Pack,
     PackWithoutModrinth,
     ModrinthMirror,
+    CurseforgeFile { mirror: bool },
     Environment,
     Runtime,
 }
@@ -141,12 +142,16 @@ impl PackHttp {
         let PackFileSource::Public { urls, hashes } = &file.source else {
             return Err(error("invalidEntry", "文件没有公开下载地址"));
         };
-        let (modrinth, remaining): (Vec<_>, Vec<_>) = urls.iter().partition(|raw| {
-            Url::parse(raw).is_ok_and(|url| {
-                url.host_str() == Some(MODRINTH_CDN)
-                    || (url.host_str() == Some(MCIM_HOST) && allowed_modrinth_mirror(&url))
-            })
-        });
+        let mut platform_urls = Vec::new();
+        let mut remaining = Vec::new();
+        for raw in urls {
+            let url = Url::parse(raw).map_err(|_| error("packUrl", "下载地址无效"))?;
+            if let Some(platform) = file_platform(&url) {
+                platform_urls.push((platform, url));
+            } else {
+                remaining.push(raw);
+            }
+        }
         let mut started = false;
         let mut download = |url: &str, kind| {
             if started {
@@ -166,19 +171,18 @@ impl PackHttp {
             )
         };
         let mut issues = Vec::new();
-        for source in settings.ordered_for(ModPlatform::Modrinth) {
-            for original in &modrinth {
-                let mut url = Url::parse(original).expect("已确认平台地址");
-                url.set_host(Some(MODRINTH_CDN)).expect("固定官方域名");
-                let kind = if source == DownloadSource::Mcim {
-                    let Some(mirror) = modrinth_mirror_url(&url) else {
-                        continue;
-                    };
-                    url = mirror;
-                    DownloadKind::ModrinthMirror
-                } else {
-                    DownloadKind::Pack
+        let mut tried = std::collections::BTreeSet::new();
+        for source in settings.priority {
+            for (platform, original) in &platform_urls {
+                if !settings.ordered_for(*platform).any(|s| s == source) {
+                    continue;
+                }
+                let Some((url, kind)) = source_url(original, *platform, source) else {
+                    continue;
                 };
+                if !tried.insert(url.clone()) {
+                    continue;
+                }
                 match download(url.as_str(), kind) {
                     Ok(()) => return Ok(()),
                     Err(e)
@@ -225,10 +229,10 @@ impl PackHttp {
         if let Some(e) = public_failure {
             return Err(e);
         }
-        if !modrinth.is_empty() && !settings.allows(ModPlatform::Modrinth) {
-            return Err(
-                super::super::platform_sources::source_disabled(ModPlatform::Modrinth).into(),
-            );
+        if let Some((platform, _)) = platform_urls.first()
+            && platform_urls.iter().all(|(p, _)| !settings.allows(*p))
+        {
+            return Err(super::super::platform_sources::source_disabled(*platform).into());
         }
         if issues.is_empty() {
             Err(error("unavailable", "所有固定下载地址均不可用"))
@@ -395,8 +399,7 @@ impl PackHttp {
             #[cfg(feature = "transaction-test-hooks")]
             if let Some(origin) = &self.test_origin {
                 let mut testing = Url::parse(origin).expect("已验证测试地址");
-                if matches!(kind, DownloadKind::ModrinthMirror) && url.host_str() == Some(MCIM_HOST)
-                {
+                if url.host_str() == Some(MCIM_HOST) {
                     testing.set_path(&format!("/{MCIM_HOST}{}", url.path()));
                 } else {
                     testing.set_path(url.path());
@@ -461,6 +464,50 @@ fn checked(response: Response) -> Result<Response> {
         format!("下载来源返回 HTTP {code}"),
     ))
 }
+fn forge_file(url: &Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("edge.forgecdn.net" | "mediafilez.forgecdn.net" | MCIM_HOST)
+    ) && url.path().starts_with("/files/")
+        && url.query().is_none()
+}
+fn file_platform(url: &Url) -> Option<ModPlatform> {
+    if url.host_str() == Some(MODRINTH_CDN) || allowed_modrinth_mirror(url) {
+        Some(ModPlatform::Modrinth)
+    } else if forge_file(url) {
+        Some(ModPlatform::Curseforge)
+    } else {
+        None
+    }
+}
+fn source_url(
+    original: &Url,
+    platform: ModPlatform,
+    source: DownloadSource,
+) -> Option<(Url, DownloadKind)> {
+    let mut url = original.clone();
+    let mirror = source == DownloadSource::Mcim;
+    let kind = match platform {
+        ModPlatform::Modrinth => {
+            url.set_host(Some(MODRINTH_CDN)).ok()?;
+            if mirror {
+                url = modrinth_mirror_url(&url)?;
+                DownloadKind::ModrinthMirror
+            } else {
+                DownloadKind::Pack
+            }
+        }
+        ModPlatform::Curseforge => {
+            if mirror {
+                url.set_host(Some(MCIM_HOST)).ok()?;
+            } else if url.host_str() == Some(MCIM_HOST) {
+                url.set_host(Some("edge.forgecdn.net")).ok()?;
+            }
+            DownloadKind::CurseforgeFile { mirror }
+        }
+    };
+    Some((url, kind))
+}
 pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)
@@ -489,6 +536,7 @@ pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
             common || matches!(host, "cdn.modrinth.com" | "gitlab.com")
         }
         DownloadKind::ModrinthMirror => allowed_modrinth_mirror(url),
+        DownloadKind::CurseforgeFile { mirror } => forge_file(url) && (mirror || host != MCIM_HOST),
         DownloadKind::Runtime => common || host == "api.adoptium.net",
         DownloadKind::Environment => matches!(
             host,

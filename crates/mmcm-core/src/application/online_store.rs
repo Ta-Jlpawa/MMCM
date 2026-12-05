@@ -3,6 +3,7 @@ use crate::storage::diagnostics as perf;
 use crate::{domain::*, storage::PortablePaths};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub fn now() -> u64 {
     SystemTime::now()
@@ -390,25 +391,45 @@ impl OnlineStore {
     ) -> Result<std::collections::BTreeMap<String, StoredInformation>, String> {
         let hashes: Vec<_> = files.iter().map(|(hash, _)| hash.to_string()).collect();
         let information = self.info_many(&hashes)?;
-        let content = self.get_many::<u64>(
-            &hashes
+        let records = self.stored_information(&hashes)?;
+        self.resolve_information(
+            files
                 .iter()
-                .map(|h| format!("content:{h}"))
-                .collect::<Vec<_>>(),
-        )?;
-        let mut records = self.get_many::<StoredInformation>(
+                .map(|&(hash, declarations)| (hash, Some(declarations))),
+            &information,
+            records,
+        )
+    }
+    pub(super) fn stored_information(
+        &self,
+        hashes: &[String],
+    ) -> Result<BTreeMap<String, StoredInformation>, String> {
+        self.get_many(
             &hashes
                 .iter()
                 .flat_map(|h| [format!("information-v2:{h}"), format!("information-v1:{h}")])
                 .collect::<Vec<_>>(),
+        )
+    }
+    pub(super) fn resolve_information<'a>(
+        &self,
+        files: impl Iterator<Item = (&'a str, Option<&'a [ModDeclaration]>)> + Clone,
+        information: &BTreeMap<String, FileOnlineInfo>,
+        mut records: BTreeMap<String, StoredInformation>,
+    ) -> Result<BTreeMap<String, StoredInformation>, String> {
+        let content = self.get_many::<u64>(
+            &files
+                .clone()
+                .map(|(hash, _)| format!("content:{hash}"))
+                .collect::<Vec<_>>(),
         )?;
-        let mut result = std::collections::BTreeMap::new();
+        let mut result = BTreeMap::new();
         let mut updated = vec![];
         for (hash, declarations) in files {
-            if result.contains_key(*hash) {
+            if result.contains_key(hash) {
                 continue;
             }
-            let info = information.get(*hash);
+            let info = information.get(hash);
             let binding = info
                 .filter(|i| i.manual)
                 .and_then(|i| i.project_ref())
@@ -424,19 +445,25 @@ impl OnlineStore {
             let old = records
                 .remove(&format!("information-v2:{hash}"))
                 .or_else(|| records.remove(&format!("information-v1:{hash}")));
-            let record = if let Some(old) = old.filter(|v| v.fingerprint == fingerprint) {
-                old
-            } else {
-                perf::count(&perf::INFORMATION_BUILDS, 1);
-                let top = declarations
-                    .iter()
-                    .filter(|m| m.nested_path.is_none())
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let mut record = super::mod_information::compose_information(&top, info);
-                record.fingerprint = fingerprint;
-                updated.push((format!("information-v2:{hash}"), record.clone()));
-                record
+            let record = match old {
+                Some(record) if record.fingerprint == fingerprint => record,
+                old => {
+                    let Some(declarations) =
+                        declarations.or_else(|| old.as_ref().map(|v| v.declarations.as_slice()))
+                    else {
+                        continue;
+                    };
+                    perf::count(&perf::INFORMATION_BUILDS, 1);
+                    let top = declarations
+                        .iter()
+                        .filter(|m| m.nested_path.is_none())
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    let mut record = super::mod_information::compose_information(&top, info);
+                    record.fingerprint = fingerprint;
+                    updated.push((format!("information-v2:{hash}"), record.clone()));
+                    record
+                }
             };
             result.insert(hash.to_string(), record);
         }

@@ -294,8 +294,13 @@ impl LibraryService {
         self.instance_files_refresh(id, false)
     }
     pub fn instance_files_refresh(&self, id: &str, refresh: bool) -> Result<Vec<InstanceFile>> {
-        let state = self.load()?;
-        self.scan_instance(find_instance(&state, id)?, refresh)
+        let directories = self.store.directories()?;
+        let instance = directories
+            .instances
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| rule("实例不存在"))?;
+        self.scan_instance(instance, refresh)
     }
     fn scan_instance(
         &self,
@@ -318,7 +323,7 @@ impl LibraryService {
         &self,
         ids: Option<&[String]>,
     ) -> Result<BTreeMap<String, Option<usize>>> {
-        let state = self.load()?;
+        let state = self.store.directories()?;
         Ok(state
             .instances
             .iter()

@@ -11,6 +11,25 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    identity: String,
+    modified: std::time::SystemTime,
+    pub(super) bytes: u64,
+    pub(super) changed: Option<i64>,
+}
+impl FileStamp {
+    pub(super) fn read(file: &fs::File) -> Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            identity: crate::storage::platform::identity(file)?,
+            modified: metadata.modified()?,
+            bytes: metadata.len(),
+            changed: crate::storage::platform::file_change_time(file),
+        })
+    }
+}
 pub fn cancelled(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::SeqCst) {
         Err(error("cancelled", "整合包操作已取消"))
@@ -32,6 +51,39 @@ pub fn open(path: &Path) -> Result<fs::File> {
 pub fn hashes(path: &Path, cancel: &AtomicBool) -> Result<(PackHashes, u64)> {
     let mut input = open(path)?;
     digest(&mut input, cancel, &mut |_, _| {})
+}
+/// 来源归档只用 SHA-256 绑定导入计划，模组及平台文件仍按各自声明校验。
+pub(super) fn archive_sha256(
+    input: &mut fs::File,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<String> {
+    use std::io::Seek;
+    let size = input.metadata()?.len();
+    if size > crate::adapters::modpack::MAX_ARCHIVE {
+        return Err(error("packBudget", "整合包归档超出预算"));
+    }
+    input.rewind()?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut total = 0;
+    loop {
+        cancelled(cancel)?;
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > size {
+            return Err(error("sourceChanged", "整合包来源文件已变化"));
+        }
+        digest.update(&buffer[..n]);
+        progress(total, size);
+    }
+    if total != size {
+        return Err(error("sourceChanged", "整合包来源文件已变化"));
+    }
+    Ok(format!("{:x}", digest.finalize()))
 }
 pub fn digest(
     input: &mut impl Read,

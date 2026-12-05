@@ -333,12 +333,7 @@ impl OnlineService {
         hashes.sort();
         hashes.dedup();
         let store = self.store()?;
-        let stored = store.get_many::<super::mod_information::StoredInformation>(
-            &hashes
-                .iter()
-                .flat_map(|h| [format!("information-v2:{h}"), format!("information-v1:{h}")])
-                .collect::<Vec<_>>(),
-        )?;
+        let stored = store.stored_information(&hashes)?;
         let missing: Vec<_> = hashes
             .iter()
             .filter(|hash| {
@@ -363,22 +358,17 @@ impl OnlineService {
                 declarations = store.get_many(&missing)?;
             }
         }
-        let requested: Vec<_> = hashes
-            .iter()
-            .filter_map(|hash| {
-                stored
-                    .get(&format!("information-v2:{hash}"))
-                    .or_else(|| stored.get(&format!("information-v1:{hash}")))
-                    .map(|v| (hash.as_str(), v.declarations.as_slice()))
-                    .or_else(|| {
-                        declarations
-                            .get(&format!("declarations-v1:{hash}"))
-                            .map(|mods| (hash.as_str(), mods.as_slice()))
-                    })
-            })
-            .collect();
-        let mut display = store.information_many(&requested)?;
         let mut result = store.info_many(&hashes)?;
+        // 同批展示与平台信息共用已读取的记录，仍逐项复核内容和人工关联。
+        let requested = hashes.iter().map(|hash| {
+            (
+                hash.as_str(),
+                declarations
+                    .get(&format!("declarations-v1:{hash}"))
+                    .map(Vec::as_slice),
+            )
+        });
+        let mut display = store.resolve_information(requested, &result, stored)?;
         for hash in hashes {
             let info = result.entry(hash.clone()).or_insert(FileOnlineInfo {
                 platform: Default::default(),

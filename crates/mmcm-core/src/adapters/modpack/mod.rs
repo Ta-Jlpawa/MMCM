@@ -6,7 +6,7 @@ use crate::domain::*;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Read, Seek},
+    io::{BufReader, Read, Seek},
     path::Path,
 };
 pub const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
@@ -50,6 +50,12 @@ pub fn relative(value: &str) -> Result<String> {
         .map_err(|_| error("packPath", "整合包路径无效"))?;
     Ok(value)
 }
+// 启动器私有文件沿用同一套根路径规则，既不导出，也不从覆盖层安装。
+fn launcher_root(lower_root: &str) -> bool {
+    lower_root.starts_with("launcher_")
+        || lower_root.starts_with("hmcl")
+        || lower_root.starts_with("pcl")
+}
 pub fn allowed_content(path: &str) -> bool {
     let lower = path.to_lowercase();
     let root = lower.split('/').next().unwrap_or("");
@@ -70,9 +76,7 @@ pub fn allowed_content(path: &str) -> bool {
             | "mmcm-缺失模组清单.json"
     ) && !root.starts_with(".mmcm")
         && !root.starts_with("mmcm-")
-        && !root.starts_with("launcher_")
-        && !root.starts_with("hmcl")
-        && !root.starts_with("pcl")
+        && !launcher_root(root)
         && !matches!(
             root,
             "accounts.json"
@@ -174,7 +178,8 @@ pub fn metadata(v: &Value, format: PackFormat) -> Result<PackMetadata> {
 pub fn valid_hash(v: &str, len: usize) -> bool {
     v.len() == len && v.bytes().all(|b| b.is_ascii_hexdigit())
 }
-pub fn parse<R: Read + Seek>(mut reader: R, sha256: String) -> Result<PackDefinition> {
+pub fn parse<R: Read + Seek>(reader: R, sha256: String) -> Result<PackDefinition> {
+    let mut reader = BufReader::with_capacity(64 * 1024, reader);
     let entries = zip_directory::count(&mut reader)?;
     let mut zip = zip::ZipArchive::new(reader)
         .map_err(|_| error("invalidPack", "文件不是可读取的 ZIP 整合包"))?;
@@ -188,8 +193,11 @@ pub fn parse<R: Read + Seek>(mut reader: R, sha256: String) -> Result<PackDefini
     let mut total = 0u64;
     for i in 0..zip.len() {
         let f = zip
-            .by_index(i)
-            .map_err(|_| error("invalidPack", "压缩条目不可读或已加密"))?;
+            .by_index_data(i)
+            .map_err(|_| error("invalidPack", "归档目录条目不可读"))?;
+        if f.encrypted() || !zip::SUPPORTED_COMPRESSION_METHODS.contains(&f.compression()) {
+            return Err(error("invalidPack", "压缩条目已加密或使用不支持的压缩方式"));
+        }
         let name = relative(
             f.name()
                 .map_err(|_| error("packPath", "归档名称编码无效"))?
@@ -253,11 +261,13 @@ pub fn parse<R: Read + Seek>(mut reader: R, sha256: String) -> Result<PackDefini
             definition.files.push(file)
         }
     }
+    let overrides_prefix = format!("{overrides}/");
+    let mut ignored_launcher_files = 0;
     for (_, (name, index, directory, size)) in names {
         if directory {
             continue;
         }
-        let layer_path = if let Some(path) = name.strip_prefix(&format!("{overrides}/")) {
+        let layer_path = if let Some(path) = name.strip_prefix(&overrides_prefix) {
             Some((1, path))
         } else if format == PackFormat::Modrinth {
             name.strip_prefix("client-overrides/").map(|p| (2, p))
@@ -265,6 +275,12 @@ pub fn parse<R: Read + Seek>(mut reader: R, sha256: String) -> Result<PackDefini
             None
         };
         if let Some((layer, path)) = layer_path {
+            // 整个归档名称已经过 relative 校验；这里只排除随包附带的启动器数据。
+            let root = path.split('/').next().unwrap_or_default();
+            if launcher_root(&root.to_ascii_lowercase()) {
+                ignored_launcher_files += 1;
+                continue;
+            }
             let path = content_path(path)?;
             let is_mod = path.starts_with("mods/")
                 && (path.ends_with(".jar") || path.ends_with(".jar.disabled"));
@@ -283,6 +299,11 @@ pub fn parse<R: Read + Seek>(mut reader: R, sha256: String) -> Result<PackDefini
                 },
             )?;
         }
+    }
+    if ignored_launcher_files > 0 {
+        definition.warnings.push(format!(
+            "已跳过 {ignored_launcher_files} 个启动器专用文件。"
+        ));
     }
     let mut final_files: Vec<_> = targets.into_values().collect();
     final_files.append(&mut definition.files);

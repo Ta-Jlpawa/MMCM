@@ -900,6 +900,12 @@ textarea {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  /* 与详情滑动同步裁剪底页，透明背景下仍能逐步揭开列表。 */
+  clip-path: inset(0 0% 0 0);
+  transition: clip-path var(--motion-panel) var(--motion-panel-ease);
+}
+.overview[inert] {
+  clip-path: inset(0 100% 0 0);
 }
 .overview > .page-header,
 .overview > .toolbar,
@@ -1110,6 +1116,14 @@ textarea {
   min-width: 0;
   background: var(--soft);
   overflow: hidden;
+  transform: translateX(0);
+  transition: transform var(--motion-panel) var(--motion-panel-ease);
+}
+.detail-view[inert] {
+  transform: translateX(100%);
+}
+@starting-style {
+  .detail-view { transform: translateX(100%); }
 }
 .detail-heading {
   display: flex;

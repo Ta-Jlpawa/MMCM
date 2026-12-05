@@ -195,8 +195,7 @@ fn scan_instance_cached(
         files.push(file);
     }
     if let Some(cache) = cache {
-        let current: BTreeSet<_> = paths.iter().map(|(path, _)| path).collect();
-        cache.retain(|path, _| current.contains(path));
+        cache.retain(|path, _| inventory.metadata.contains_key(path));
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(files)

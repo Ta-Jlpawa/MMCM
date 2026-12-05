@@ -5,7 +5,8 @@ export function createInstanceBrowser(
   read: (id: string, refresh: boolean) => Promise<InstanceFile[]>,
   readCounts: (ids?: string[]) => Promise<Record<string, number | null>>,
 ) {
-  let files = $state<InstanceFile[]>([]),
+  // IPC 返回完整的只读快照；刷新时整体替换，避免为每条声明建立响应式代理。
+  let files = $state.raw<InstanceFile[]>([]),
     loading = $state(false),
     error = $state("");
   let counts = $state<Record<string, number | null>>({});

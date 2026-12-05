@@ -7,6 +7,7 @@
   --motion-page-in: 150ms;
   --motion-layout: 265ms;
   --motion-panel: 240ms;
+  --motion-panel-ease: cubic-bezier(.333333, 1, .666667, 1);
   --motion-press: 0.965;
   --motion-ease-out: cubic-bezier(0.2, 0.75, 0.25, 1);
   --motion-ease-layout: cubic-bezier(0.25, 0.65, 0.25, 1);

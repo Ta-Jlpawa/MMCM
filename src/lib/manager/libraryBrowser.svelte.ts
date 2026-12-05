@@ -4,7 +4,7 @@ import {
   fileInformation,
   loadOnlineInformation,
 } from "./online";
-import { modInformation } from "./modInformation";
+import { compareNames, compareVersions, modInformation } from "./modInformation";
 import { manager } from "./api";
 import { formatError } from "./errors";
 import type {
@@ -132,7 +132,7 @@ export function createLibraryBrowser(getData: () => LibraryCatalog) {
     (!loaderFilter || m.display.loaders.includes(loaderFilter as typeof m.display.loaders[number])) &&
     (!mcFilter || (mcMatchedVersion === mcFilter && mcMatches.has(m.file.id))) &&
     (!statusFilter || (statusFilter === "missing" ? m.file.missing : statusFilter === "unknown" ? ids(m.file.mods).length === 0 : !m.file.missing && m.file.issues.length === 0))
-  ).sort((a,b) => sort === "version" ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name, "zh-CN")).map((m) => m.file));
+  ).sort((a,b) => sort === "version" ? compareVersions(a.version, b.version) : compareNames(a.name, b.name)).map((m) => m.file));
   const filesByIdentity = $derived.by(() => {
     const groups = new Map<string, LibraryFile[]>();
     for (const file of matching) for (const identity of identities(file)) {

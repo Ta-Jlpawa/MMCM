@@ -3,6 +3,8 @@
   import { instanceLoaders } from "./selectOptions";
   import ModFileInfo from "./ModFileInfo.svelte";
   import ModVersions from "./ModVersions.svelte";
+  import { compareNames, compareVersions } from "./modInformation";
+  import { loadOnlineInformation, onlineRevision } from "./online";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import { createLibraryBrowser } from "./libraryBrowser.svelte";
   import { createInstanceBrowser } from "./instanceBrowser.svelte";
@@ -14,6 +16,7 @@
     selectedPaths = $bindable([]),
     currentInstance,
     browser,
+    listReady,
     model: libraryBrowser,
     tags,
     instanceCount,
@@ -26,6 +29,7 @@
     selectedPaths?: string[];
     currentInstance: ManagedInstance | undefined;
     browser: ReturnType<typeof createInstanceBrowser>;
+    listReady: boolean;
     model: Pick<
       ReturnType<typeof createLibraryBrowser>,
       "search" | "sort" | "page" | "label" | "versions" | "ids"
@@ -55,31 +59,52 @@
   const files = $derived(browser.files),
     filesLoading = $derived(browser.loading),
     filesError = $derived(browser.error);
-  const label = (f: Parameters<typeof libraryBrowser.label>[0]) =>
-      libraryBrowser.label(f),
-    versions = (f: Parameters<typeof libraryBrowser.versions>[0]) =>
-      libraryBrowser.versions(f),
-    ids = (mods: Parameters<typeof libraryBrowser.ids>[0]) =>
-      libraryBrowser.ids(mods);
-  const instanceFiltered = $derived(
-    files
-      .filter(
-        (f) =>
-          !libraryBrowser.search ||
-          `${label(f)} ${f.name} ${ids(f.mods).join(" ")}`
-            .toLowerCase()
-            .includes(libraryBrowser.search.toLowerCase()),
-      )
-      .slice()
-      .sort((a, b) =>
-        libraryBrowser.sort === "version"
-          ? versions(a).localeCompare(versions(b))
-          : label(a).localeCompare(label(b), "zh-CN"),
-      ),
-  );
+  const instanceFiltered = $derived.by(() => {
+    const query = libraryBrowser.search.toLowerCase();
+    const byVersion = libraryBrowser.sort === "version";
+    const rows = [];
+    for (const file of files) {
+      const name = query || !byVersion ? libraryBrowser.label(file) : "";
+      if (query) {
+        const text = `${name} ${file.name} ${libraryBrowser.ids(file.mods).join(" ")}`;
+        if (!text.toLowerCase().includes(query)) continue;
+      }
+      rows.push({ file, key: byVersion ? libraryBrowser.versions(file) : name });
+    }
+    const compare = byVersion ? compareVersions : compareNames;
+    return rows.sort((a, b) => compare(a.key, b.key)).map(row => row.file);
+  });
   const pageCount = $derived(
     Math.max(1, Math.ceil(instanceFiltered.length / 100)),
   );
+  const pageFiles = $derived(listReady
+    ? instanceFiltered.slice(libraryBrowser.page * 100, libraryBrowser.page * 100 + 100)
+    : []);
+  // 先按当前页合并已存信息查询，避免每批新增行都触发整份列表重新排序。
+  $effect(() => {
+    $onlineRevision;
+    for (const file of pageFiles) loadOnlineInformation(file.sha256);
+  });
+  const batchSize = 16;
+  let rendered = $state(batchSize);
+  const pageLength = $derived(pageFiles.length);
+  $effect.pre(() => {
+    const total = pageLength;
+    // 在新页提交 DOM 前重置批次，搜索和切换排序也可能替换整页。
+    libraryBrowser.page;
+    libraryBrowser.search;
+    libraryBrowser.sort;
+    let limit = batchSize;
+    rendered = limit;
+    let frame = 0;
+    function more() {
+      limit += batchSize;
+      rendered = limit;
+      if (limit < total) frame = requestAnimationFrame(more);
+    }
+    if (limit < total) frame = requestAnimationFrame(more);
+    return () => cancelAnimationFrame(frame);
+  });
   function togglePath(path: string) {
     selectedPaths = selectedPaths.includes(path)
       ? selectedPaths.filter((v) => v !== path)
@@ -189,27 +214,26 @@
       />
     </label>
     <button
+      disabled={!listReady}
       onclick={() =>
         (selectedPaths = [
           ...new Set([
             ...selectedPaths,
-            ...instanceFiltered
-              .slice(libraryBrowser.page * 100, libraryBrowser.page * 100 + 100)
-              .map((f) => f.path),
+            ...pageFiles.map((f) => f.path),
           ]),
         ])}>选择当前页</button
     >
     <button onclick={() => (selectedPaths = [])}>清空选择</button>
     <span>已选 {selectedPaths.length}</span>
   </div>
-  {#if filesLoading}<p class="muted" role="status">
+  {#if filesLoading || !listReady}<p class="muted" role="status">
       {files.length ? "正在检查文件变化…" : "正在读取实例模组…"}
     </p>{/if}
   {#if filesError}<div class="banner error" role="alert">
       {filesError}。可点击刷新重试；已有列表仅供参考。
     </div>{/if}
-  <div class="file-panel instance-files" aria-busy={filesLoading}>
-    {#each instanceFiltered.slice(libraryBrowser.page * 100, libraryBrowser.page * 100 + 100) as f}
+  <div class="file-panel instance-files" aria-busy={filesLoading || !listReady || rendered < pageFiles.length}>
+    {#each pageFiles.slice(0, rendered) as f (f.path)}
       <div class="file-row">
         <input
           type="checkbox"
@@ -221,11 +245,11 @@
         <ModVersions file={f} />
         <span class="badge">{f.enabled ? "启用" : "禁用"}</span>
       </div>
-    {/each}{#if !files.length && !filesLoading && !filesError}
+    {/each}{#if listReady && !files.length && !filesLoading && !filesError}
       <p class="empty">实例中没有受管理的模组文件。</p>
     {/if}
   </div>
-  {@render pagination()}{/if}
+  {#if listReady}{@render pagination()}{/if}{/if}
 
 {#snippet pagination()}
   <footer class="pagination">

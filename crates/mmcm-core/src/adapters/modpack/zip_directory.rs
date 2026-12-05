@@ -1,8 +1,8 @@
 //! 在 ZIP 库按名称建立索引之前核对中央目录，保留重复条目和 ZIP64 的真实计数。
 use super::{MAX_ARCHIVE, MAX_ENTRIES, Result, error};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
-pub(super) fn count<R: Read + Seek>(reader: &mut R) -> Result<usize> {
+pub(super) fn count<R: Read + Seek>(reader: &mut BufReader<R>) -> Result<usize> {
     let length = reader.seek(SeekFrom::End(0))?;
     if length > MAX_ARCHIVE {
         return Err(error("packBudget", "整合包归档超出预算"));
@@ -64,6 +64,7 @@ pub(super) fn count<R: Read + Seek>(reader: &mut R) -> Result<usize> {
         return Err(invalid());
     }
     reader.seek(SeekFrom::Start(start))?;
+    let mut position = start;
     for _ in 0..entries {
         let mut block = [0; 46];
         reader.read_exact(&mut block).map_err(|_| invalid())?;
@@ -76,14 +77,14 @@ pub(super) fn count<R: Read + Seek>(reader: &mut R) -> Result<usize> {
         }
         let extra = u16::from_le_bytes([block[30], block[31]]);
         let comment = u16::from_le_bytes([block[32], block[33]]);
-        if reader.seek(SeekFrom::Current(
-            i64::from(n) + i64::from(extra) + i64::from(comment),
-        ))? > boundary
-        {
+        let skip = i64::from(n) + i64::from(extra) + i64::from(comment);
+        position += 46 + skip as u64;
+        if position > boundary {
             return Err(invalid());
         }
+        reader.seek_relative(skip)?;
     }
-    if reader.stream_position()? != boundary {
+    if position != boundary {
         return Err(invalid());
     }
     reader.rewind()?;

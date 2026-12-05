@@ -27,7 +27,7 @@
   import Toasts from "../components/Toasts.svelte";
   import { notify } from "../components/toasts";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { modInformation } from "./modInformation";
+  import { compareNames, modInformation } from "./modInformation";
   import {
     onlineRevision,
     fileInformation,
@@ -103,6 +103,7 @@
   let files = $derived(browser.files);
   let draft = $derived(groupEditor.draft);
   let panel = $state<"" | "group" | "instance">("");
+  let instanceListReady = $state(false);
   let filesLoading = $derived(browser.loading),
     filesError = $derived(browser.error);
   let counts = $derived(browser.counts);
@@ -142,7 +143,7 @@
   let statePicker = $state(false),
     stateSearch = $state(""),
     statePage = $state(0),
-    stateFiles = $state<InstanceFile[]>([]),
+    stateFiles = $state.raw<InstanceFile[]>([]),
     desiredStates = $state<Record<string, boolean>>({});
   let stateSaveIssue = $state<{
     messages: string[];
@@ -190,7 +191,7 @@
   const sortedInstances = $derived(
     data.instances
       .slice()
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN")),
+      .sort((a, b) => compareNames(a.name, b.name)),
   );
   const rootIntent = (intent: LibraryIntent | null) =>
     !!intent &&
@@ -319,20 +320,11 @@
       !!g.minecraftVersion?.trim()
     );
   }
-  function slidePanel(node: HTMLElement) {
-    const overview =
-      node.parentElement?.querySelector<HTMLElement>(".overview");
+  // Svelte 管理退场移除和中途反向，位移与底页裁剪由同一组 CSS 过渡驱动。
+  function panelTransition(_node: HTMLElement) {
     return {
       duration: motionDuration("panel"),
       easing: cubicOut,
-      tick: (progress: number) => {
-        // 只裁掉被滑入面板覆盖的区域，保留尚未被覆盖的列表。
-        node.style.transform =
-          progress < 1 ? `translateX(${(1 - progress) * 100}%)` : "";
-        if (overview)
-          overview.style.clipPath =
-            progress > 0 ? `inset(0 ${progress * 100}% 0 0)` : "";
-      },
     };
   }
   function focusPanel(node: HTMLElement) {
@@ -346,6 +338,7 @@
     finishPageMotion();
     resetGroupSaveMessage();
     panelOrigin = document.activeElement as HTMLElement;
+    if (kind === "instance" && panel !== kind) instanceListReady = false;
     panel = kind;
   }
   async function closePanel() {
@@ -431,9 +424,10 @@
   async function loadInstance(id: string, forceRefresh = false) {
     const result = await browser.open(id, forceRefresh);
     if (result && panel === "instance" && instanceId === id) {
-      selectedPaths = selectedPaths.filter((path) =>
-        result.some((f) => f.path === path),
-      );
+      if (selectedPaths.length) {
+        const present = new Set(result.map((file) => file.path));
+        selectedPaths = selectedPaths.filter((path) => present.has(path));
+      }
       libraryBrowser.page = Math.min(
         libraryBrowser.page,
         Math.max(0, Math.ceil(result.length / 100) - 1),
@@ -822,7 +816,7 @@
     memberPicker = true;
   }
   function editInstanceStates() {
-    stateFiles = clone(files);
+    stateFiles = files;
     desiredStates = Object.fromEntries(files.map((f) => [f.path, f.enabled]));
     stateSearch = "";
     statePage = 0;
@@ -1078,7 +1072,7 @@
         <section class="file-panel entity-list" aria-label="Mod 组列表">
           {#each data.groups
             .slice()
-            .sort( (a, b) => (libraryBrowser.sort === "version" ? a.entries.length - b.entries.length : a.name.localeCompare(b.name, "zh-CN")) ) as g (g.id)}
+            .sort((a, b) => libraryBrowser.sort === "version" ? a.entries.length - b.entries.length : compareNames(a.name, b.name)) as g (g.id)}
             <div class="entity-item" animate:rearrange>
               <button
                 class="entity-row"
@@ -1218,7 +1212,7 @@
       <section
         class="detail-view"
         aria-label="Mod 组详细编辑"
-        transition:slidePanel
+        transition:panelTransition
       >
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
@@ -1266,7 +1260,10 @@
       <section
         class="detail-view"
         aria-label="游戏实例详细编辑"
-        transition:slidePanel
+        transition:panelTransition
+        onintroend={() => {
+          if (panel === "instance") instanceListReady = true;
+        }}
       >
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
@@ -1287,6 +1284,7 @@
             bind:selectedPaths
             {currentInstance}
             {browser}
+            listReady={instanceListReady}
             model={libraryBrowser}
             tags={data.tags}
             instanceCount={data.instances.length}

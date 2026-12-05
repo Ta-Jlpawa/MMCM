@@ -51,7 +51,7 @@ export async function changePage(
     await tick();
   };
   // 详情退场已在揭开底页，弹窗和菜单也应保留原有层级。
-  if (node.inert || node.style.clipPath || document.querySelector(topLayer)) {
+  if (node.inert || node.parentElement?.querySelector(".detail-view") || document.querySelector(topLayer)) {
     return commit();
   }
   if (

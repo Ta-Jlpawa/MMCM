@@ -1,7 +1,12 @@
 //! 单个执行会话、有限的只读计划与绑定修订的用户决定。
-use super::{archive::OutputSnapshot, export::ExportTree, files, progress::Downloads};
+use super::{
+    archive::{ImportArchive, OutputSnapshot},
+    export::ExportTree,
+    files,
+    progress::Downloads,
+};
 use crate::{
-    adapters::modpack::{self, Result, error},
+    adapters::modpack::{Result, error},
     application::library::{LibraryService, online::OnlineService},
     domain::*,
 };
@@ -19,7 +24,7 @@ const IDLE: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone)]
 pub(super) enum Plan {
     Import {
-        archive: PathBuf,
+        archive: ImportArchive,
         pack: PackDefinition,
     },
     Export(ExportTree),
@@ -319,16 +324,10 @@ impl PackService {
     }
     pub fn inspect(&self, request: PackInspectRequest) -> Result<PackInspection> {
         let id = uuid::Uuid::new_v4().to_string();
-        let idle = AtomicBool::new(false);
         let (plan, info) = match &request {
             PackInspectRequest::Import { selection } => {
                 let archive = self.selected_path(selection, PackPicker::Import)?;
-                let mut file = files::open(&archive)?;
-                let (hash, _) =
-                    files::digest_limit(&mut file, modpack::MAX_ARCHIVE, &idle, &mut |_, _| {})?;
-                use std::io::Seek;
-                file.rewind()?;
-                let pack = modpack::parse(file, hash.sha256.expect("已计算摘要"))?;
+                let (archive, pack) = ImportArchive::inspect(archive)?;
                 let info = PackInspection {
                     id: id.clone(),
                     revision: 0,
@@ -336,7 +335,7 @@ impl PackService {
                     format: pack.format,
                     metadata: pack.metadata.clone(),
                     environment: pack.environment.clone(),
-                    source_directory: Some(archive.display().to_string()),
+                    source_directory: Some(archive.path.display().to_string()),
                     shared_directory: false,
                     selected: pack.files.iter().filter(|f| f.required).count() as u32,
                     bytes: pack

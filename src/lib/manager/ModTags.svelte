@@ -40,7 +40,6 @@
     const observer = new ResizeObserver(measure);
     observer.observe(region);
     observer.observe(ruler);
-    measure();
     return () => observer.disconnect();
   });
   function toggle(event: MouseEvent) {

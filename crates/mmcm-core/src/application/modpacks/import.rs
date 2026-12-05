@@ -67,7 +67,7 @@ impl ImportIssue {
 pub(super) fn execute(
     service: &PackService,
     job: &Job,
-    archive: PathBuf,
+    archive: archive::ImportArchive,
     mut pack: PackDefinition,
     options: PackExecuteOptions,
 ) -> Result<PackOutcome> {
@@ -91,6 +91,11 @@ pub(super) fn execute(
     let selected: BTreeSet<_> = optional_ids.into_iter().collect();
     pack.files
         .retain(|f| f.required || selected.contains(&f.id));
+    job.phase(PackState::Acquiring, "校验整合包来源");
+    let (input, hash) = archive.verify(&job.cancel, |n, total| {
+        job.progress("校验整合包来源", n, total)
+    })?;
+    pack.archive_sha256 = hash;
     let cache = CacheAttempt::open(service.library.data_paths().data_root());
     let mut service = service.clone();
     service.http = service.http.with_workers(settings.workers());
@@ -112,7 +117,7 @@ pub(super) fn execute(
             &service,
             job,
             &target,
-            &archive,
+            input,
             pack,
             java_selection.as_deref(),
             settings,
@@ -133,7 +138,7 @@ fn run(
     service: &PackService,
     job: &Job,
     target: &ImportTarget,
-    archive: &Path,
+    archive: fs::File,
     mut pack: PackDefinition,
     java_selection: Option<&str>,
     settings: PackImportSettings,
@@ -242,9 +247,8 @@ fn run(
         }
     };
     job.phase(PackState::Acquiring, "展开包内文件");
-    archive::extract(
+    archive::extract_entries(
         archive,
-        &pack.archive_sha256,
         &files,
         &target.instance(),
         &job.cancel,
