@@ -20,6 +20,11 @@
     help: string;
   }[] = [
     {
+      key: "segmentedDownloads",
+      label: "大文件分段下载",
+      help: "1 MiB 及以上的模组可分段下载。程序按文件大小和空闲连接自动分段，每个模组最多使用 4 个连接。",
+    },
+    {
       key: "autoInstallMinecraft",
       label: "自动安装Minecraft本体",
       help: "自动安装整合包指定的游戏本体、运行库和资源。关闭后仅复用已有文件，仍导入模组和配置，缺少的环境需要自行补装。",
@@ -198,7 +203,7 @@
     <div class="appearance-setting">
       <div class="setting-label">
         <strong>下载并发数</strong>
-        <InfoHint label="下载并发数" text="同时处理的文件数。默认 12，可设为 1 至 32。设置在下次导入开始时生效。" />
+        <InfoHint label="下载并发数" text="导入时同时下载的请求数，文件和分段共用名额。默认 12，可设为 1 至 32，下次导入生效。" />
       </div>
       <Dropdown
         label="下载并发数"

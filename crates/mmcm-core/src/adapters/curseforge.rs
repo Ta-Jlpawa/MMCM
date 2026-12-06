@@ -546,6 +546,17 @@ impl ModProvider for CurseForge {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
+        self.download_pack_file_with_budget(reference, file, target, cancel, progress, None)
+    }
+    fn download_pack_file_with_budget(
+        &self,
+        reference: &FileRef,
+        file: &RemoteFile,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        budget: Option<&crate::application::modpacks::transfer::ModTransfer<'_>>,
+    ) -> RemoteResult<()> {
         let credential = self.credential()?;
         let resolved = self.pack_file(reference, cancel)?;
         if let Some(error) = resolved.unavailable {
@@ -586,19 +597,23 @@ impl ModProvider for CurseForge {
             ));
         }
         self.prepare_download_url(&mut fresh)?;
-        DownloadTransport {
+        let transport = DownloadTransport {
             client: &self.client,
             platform: ModPlatform::Curseforge,
             key: credential.as_ref().map(CredentialLease::key),
             mcim: self.credentials.is_none(),
             #[cfg(feature = "transaction-test-hooks")]
             test_origin: self.origin.as_deref(),
-        }
-        .download_pack(&fresh, target, cancel, progress)?;
+        };
         let expected = PackHashes {
             sha1: Some(fresh.digest().value),
             ..Default::default()
         };
+        if let Some(budget) = budget {
+            return transport
+                .download_pack_mod(&fresh, &expected, target, budget, cancel, progress);
+        }
+        transport.download_pack(&fresh, target, cancel, progress)?;
         if let Err(error) =
             crate::application::modpacks::files::verify(target, &expected, Some(fresh.size), cancel)
         {

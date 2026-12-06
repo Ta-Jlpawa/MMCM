@@ -36,7 +36,7 @@ export type PackInspection = { id: string, revision: number, importing: boolean,
 
 export type PackExecuteOptions = { "kind": "import", rootId: string, directoryId: string, name: string, optionalIds: Array<string>, javaSelection: string | null, settings: PackImportSettings, } | { "kind": "export", outputSelection: string, format: PackFormat, metadata: PackMetadata, environment: EnvironmentSpec, mode: PackModMode, selectedIds: Array<string>, overwrite: boolean, };
 
-export type PackImportSettings = { autoInstallMinecraft: boolean, autoInstallLoader: boolean, autoDownloadJava: boolean, downloadConcurrency: number, };
+export type PackImportSettings = { autoInstallMinecraft: boolean, autoInstallLoader: boolean, autoDownloadJava: boolean, downloadConcurrency: number, segmentedDownloads: boolean, };
 
 export type PackState = "inspecting" | "ready" | "installing" | "acquiring" | "awaitingDecision" | "committing" | "packing" | "verifying" | "completed" | "failed" | "cancelling" | "cancelled";
 

@@ -292,8 +292,19 @@ impl OnlineService {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> OResult<()> {
+        self.download_pack_file_with_budget(reference, file, target, cancel, progress, None)
+    }
+    pub(crate) fn download_pack_file_with_budget(
+        &self,
+        reference: &FileRef,
+        file: &RemoteFile,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        budget: Option<&crate::application::modpacks::transfer::ModTransfer<'_>>,
+    ) -> OResult<()> {
         self.provider_for(reference.platform)?
-            .download_pack_file(reference, file, target, cancel, progress)
+            .download_pack_file_with_budget(reference, file, target, cancel, progress, budget)
             .map_err(message)
     }
     pub fn download_file(

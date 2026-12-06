@@ -191,13 +191,24 @@ impl ModProvider for PlatformSources {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
+        self.download_pack_file_with_budget(reference, file, target, cancel, progress, None)
+    }
+    fn download_pack_file_with_budget(
+        &self,
+        reference: &FileRef,
+        file: &RemoteFile,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        budget: Option<&crate::application::modpacks::transfer::ModTransfer<'_>>,
+    ) -> RemoteResult<()> {
         let mut started = false;
         self.run(cancel, true, |source| {
             if started {
                 progress(0, file.size);
             }
             started = true;
-            source.download_pack_file(reference, file, target, cancel, progress)
+            source.download_pack_file_with_budget(reference, file, target, cancel, progress, budget)
         })
     }
     fn download_file(

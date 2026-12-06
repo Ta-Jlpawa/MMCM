@@ -62,7 +62,15 @@ impl DownloadTransport<'_> {
                 ),
             }
     }
-    fn request(&self, mut url: reqwest::Url, cancel: &AtomicBool) -> RemoteResult<Response> {
+    fn request(&self, url: reqwest::Url, cancel: &AtomicBool) -> RemoteResult<Response> {
+        self.request_range(url, cancel, None)
+    }
+    fn request_range(
+        &self,
+        mut url: reqwest::Url,
+        cancel: &AtomicBool,
+        range: Option<crate::application::modpacks::transfer::ByteRange<'_>>,
+    ) -> RemoteResult<Response> {
         for _ in 0..6 {
             cancelled(cancel)?;
             if !self.allowed(&url) {
@@ -84,7 +92,10 @@ impl DownloadTransport<'_> {
             };
             #[cfg(not(feature = "transaction-test-hooks"))]
             let request_url = url.clone();
-            let mut request = self.client.get(request_url);
+            let mut request = crate::application::modpacks::transfer::headers(
+                self.client.get(request_url),
+                range,
+            );
             if let Some(key) = self.key.filter(|_| !self.mcim) {
                 let mut header = reqwest::header::HeaderValue::from_str(key)
                     .map_err(|_| RemoteError::new("invalidApiKey", "API Key 格式无效"))?;
@@ -146,6 +157,44 @@ impl DownloadTransport<'_> {
                 error
             }
         })
+    }
+    pub(crate) fn download_pack_mod(
+        &self,
+        file: &RemoteFile,
+        expected: &crate::domain::PackHashes,
+        target: &Path,
+        budget: &crate::application::modpacks::transfer::ModTransfer<'_>,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> RemoteResult<()> {
+        let url = reqwest::Url::parse(&file.url)
+            .map_err(|_| RemoteError::new("restricted", "下载地址无效"))?;
+        if file.size == 0 {
+            return Err(RemoteError::new("restricted", "文件大小无效"));
+        }
+        crate::application::modpacks::transfer::download(
+            target,
+            expected,
+            Some(file.size),
+            budget,
+            cancel,
+            progress,
+            &|range| {
+                let response = self.request_range(url.clone(), cancel, range)?;
+                let code = response.status().as_u16();
+                if matches!(code, 200 | 206 | 416 | 429 | 500..=599) {
+                    return Ok(response);
+                }
+                let reason = match code {
+                    401 if self.key.is_some() => "invalidApiKey",
+                    401 | 403 => "forbidden",
+                    404 | 410 => "notFound",
+                    _ => "restricted",
+                };
+                Err(RemoteError::new(reason, format!("下载来源返回 HTTP {code}")).into())
+            },
+        )
+        .map_err(|e| RemoteError::new(&e.code, e.message))
     }
     fn download_budget(
         &self,

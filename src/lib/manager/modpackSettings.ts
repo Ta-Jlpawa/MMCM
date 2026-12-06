@@ -2,7 +2,7 @@ import { get, writable } from "svelte/store";
 import type { PackImportSettings } from "../generated/Modpack";
 
 const key = "mmcm.modpacks.import.v1";
-const toggleFields = ["autoInstallMinecraft", "autoInstallLoader", "autoDownloadJava"] as const;
+const toggleFields = ["autoInstallMinecraft", "autoInstallLoader", "autoDownloadJava", "segmentedDownloads"] as const;
 export type ModpackImportToggle = (typeof toggleFields)[number];
 export const concurrencyOptions = Array.from({ length: 32 }, (_, index) => {
   const value = String(index + 1);
@@ -13,6 +13,7 @@ export const modpackImportDefaults: PackImportSettings = {
   autoInstallLoader: true,
   autoDownloadJava: false,
   downloadConcurrency: 12,
+  segmentedDownloads: true,
 };
 function read(): PackImportSettings {
   const result = { ...modpackImportDefaults };

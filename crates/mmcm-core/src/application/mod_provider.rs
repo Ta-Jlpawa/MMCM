@@ -93,6 +93,17 @@ pub trait ModProvider: Send + Sync {
             "平台未实现整合包文件下载",
         ))
     }
+    fn download_pack_file_with_budget(
+        &self,
+        reference: &FileRef,
+        file: &RemoteFile,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        _budget: Option<&crate::application::modpacks::transfer::ModTransfer<'_>>,
+    ) -> RemoteResult<()> {
+        self.download_pack_file(reference, file, target, cancel, progress)
+    }
     fn download_file(
         &self,
         _reference: &FileRef,

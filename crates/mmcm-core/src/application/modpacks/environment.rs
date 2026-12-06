@@ -44,6 +44,7 @@ pub struct EnvironmentDescription {
 #[derive(Debug, Clone)]
 pub struct InstalledEnvironment {
     pub instance_profile: Option<Value>,
+    pub asset_index_override: Option<Value>,
     pub shared: Vec<(String, PackHashes, u64)>,
     pub java: Option<PathBuf>,
     pub complete: bool,
@@ -156,10 +157,10 @@ fn asset_index_objects(path: &Path) -> Result<BTreeMap<String, (String, u64)>> {
         .iter()
         .map(|(name, entry)| {
             let hash = text(entry, "hash")?;
-            if !modpack::valid_hash(hash, 40) || hash.bytes().any(|b| b.is_ascii_uppercase()) {
+            if !modpack::valid_hash(hash, 40) {
                 return Err(error("invalidMetadata", "资源对象 SHA-1 无效"));
             }
-            Ok((name.clone(), (hash.to_owned(), size(entry)?)))
+            Ok((name.clone(), (hash.to_ascii_lowercase(), size(entry)?)))
         })
         .collect()
 }
@@ -317,6 +318,7 @@ impl EnvironmentInstaller {
         let _game_guard = crate::storage::platform::directory_guard(&game)?;
         let mc = &spec.minecraft;
         let mut acquired = BTreeMap::new();
+        let mut asset_index_override = None;
         let mut base_complete = false;
         work.stage(Part::Base);
         let mut installer_ready = false;
@@ -363,6 +365,39 @@ impl EnvironmentInstaller {
             if acquired.contains_key(&index_path) {
                 let index = files::child(&game, &index_path)?;
                 let objects = work.file_result(&index_path, asset_index_objects(&index))?;
+                // 相同编号可对应不同资源表。保留共享索引，把已校验的目标表按摘要另存并绑定本实例。
+                let local = files::child(shared_root, &index_path)?;
+                if local.try_exists()? {
+                    let _guards = existing_parents(shared_root, &index_path)?;
+                    if let Ok(existing) = asset_index_objects(&local)
+                        && !objects
+                            .iter()
+                            .all(|(key, value)| existing.get(key) == Some(value))
+                    {
+                        let mut item = acquired.remove(&index_path).expect("已获取索引");
+                        let mut descriptor = description.minecraft["assetIndex"].clone();
+                        let id =
+                            format!("mmcm-{}", text(&descriptor, "sha1")?.to_ascii_lowercase());
+                        item.path = format!("assets/indexes/{id}.json");
+                        let destination = files::child(&game, &item.path)?;
+                        if destination != index {
+                            if destination.try_exists()? {
+                                files::verify(&destination, &item.hashes, item.bytes, cancel)?;
+                            } else {
+                                files::copy(
+                                    &index,
+                                    &destination,
+                                    &item.hashes,
+                                    cancel,
+                                    &mut |_, _| {},
+                                )?;
+                            }
+                        }
+                        acquired.insert(item.path.clone(), item);
+                        descriptor["id"] = json!(id);
+                        asset_index_override = Some(descriptor);
+                    }
+                }
                 let mut assets = BTreeMap::new();
                 for (hash, bytes) in objects.into_values() {
                     let path = format!("assets/objects/{}/{}", &hash[..2], hash);
@@ -433,6 +468,7 @@ impl EnvironmentInstaller {
                     java.expect("已确认 Java"),
                     stage,
                     &game,
+                    shared_root,
                     &work,
                 )?,
                 _ => return Err(error("unsupportedEnvironment", "不支持的加载器")),
@@ -530,6 +566,7 @@ impl EnvironmentInstaller {
         }
         modpack::check_paths(shared.iter().map(|f| f.0.as_str()))?;
         Ok(InstalledEnvironment {
+            asset_index_override,
             shared,
             java: java.map(Path::to_owned),
             complete: base_complete && profile.is_some(),
@@ -603,7 +640,18 @@ impl EnvironmentInstaller {
             return Ok(false);
         }
         let _source_guards = existing_parents(shared, &item.path)?;
-        repair::check_shared(&source, &item.path, &item.hashes, item.bytes, cancel, None)?;
+        if let Err(issue) =
+            repair::check_shared(&source, &item.path, &item.hashes, item.bytes, cancel, None)
+        {
+            if issue.code == "sharedResourceConflict"
+                && is_asset_index(&item.path)
+                && asset_index_objects(&source).is_ok()
+            {
+                // 本体下载关闭时无需为加载器安装改动资源索引，沿用缺少本体资源的处理。
+                return Ok(false);
+            }
+            return Err(issue);
+        }
         let _guards = files::mkdir_parents(game, &item.path)?;
         files::copy(&source, &destination, &item.hashes, cancel, &mut |_, _| {})?;
         Ok(true)
@@ -672,20 +720,10 @@ impl EnvironmentInstaller {
                 if issue.code != "sharedResourceConflict" || !is_asset_index(&item.path) {
                     return Err(issue);
                 }
-                let Ok(local) = asset_index_objects(&source) else {
+                if asset_index_objects(&source).is_err() {
                     return Err(issue);
-                };
-                match self.download_resource(item, &destination, work) {
-                    Ok(()) => {
-                        if index_covers(&local, &destination) {
-                            return Ok(());
-                        }
-                        fs::remove_file(&destination)?;
-                    }
-                    Err(e) if e.code == "cancelled" => return Err(e),
-                    Err(_) => {}
                 }
-                return Err(issue);
+                return self.download_resource(item, &destination, work);
             }
             files::copy(&source, &destination, &item.hashes, cancel, &mut |n, t| {
                 if work.hooks.is_none() {
@@ -761,6 +799,7 @@ impl EnvironmentInstaller {
         java: &Path,
         stage: &Path,
         game: &Path,
+        shared_root: &Path,
         work: &EnvironmentWork<'_, '_>,
     ) -> Result<(Value, Option<String>)> {
         let cancel = work.cancel;
@@ -778,7 +817,30 @@ impl EnvironmentInstaller {
             ),
             _ => return Err(error("unsupportedEnvironment", "没有对应官方安装器")),
         };
-        let expected = self.maven_checksum(&url, cancel)?;
+        let expected = match self.maven_checksum(&url, cancel) {
+            Err(issue)
+                if spec.loader == LoaderKind::NeoForge
+                    && super::http::source_unavailable(&issue) =>
+            {
+                // 部分 NeoForge 镜像只同步 JAR 和 Gradle 模块描述，没有独立的 .sha1 文件。
+                let base = url.strip_suffix("-installer.jar").expect("固定安装器地址");
+                // 模块描述需通过同一镜像地址映射读取，并绑定版本、坐标与文件名。
+                let mirror = super::http::bmcl_url(&format!("{base}.module"))
+                    .expect("固定 NeoForge Maven 地址");
+                let module = self
+                    .http
+                    .json(mirror.as_str(), DownloadKind::BmclApi, cancel)
+                    .map_err(|mut e| {
+                        if e.code != "cancelled" {
+                            e.message =
+                                format!("{}。BMCLAPI 模块描述：{}", issue.message, e.message);
+                        }
+                        e
+                    })?;
+                installer_module_hash(&module, &spec.loader_version)?
+            }
+            result => result?,
+        };
         let installer = stage.join("loader-installer.jar");
         if installer.exists() {
             files::verify(&installer, &expected, None, cancel)?;
@@ -810,7 +872,34 @@ impl EnvironmentInstaller {
         modpack::relative(profile_path)?;
         let expected_profile = zip_json(&mut zip, profile_path)?;
         validate_loader_profile(&expected_profile, spec)?;
+        // 先准备安装器需要的外部依赖，让这些下载也能复用共享文件并走官方源回退。
+        let mut dependencies = BTreeMap::new();
+        for profile in [&install, &expected_profile] {
+            for item in libraries(profile, &self.windows_version)? {
+                let path = item.path.strip_prefix("libraries/").expect("运行库前缀");
+                if !has_hash(&item.hashes)
+                    || item.url.is_empty()
+                    || zip.index_for_name(&format!("maven/{path}")).is_some()
+                    || super::http::bmcl_url(&item.url).is_none()
+                {
+                    continue;
+                }
+                if let Some(previous) = dependencies.insert(item.path.clone(), item.clone())
+                    && (previous.bytes != item.bytes || previous.hashes.sha1 != item.hashes.sha1)
+                {
+                    return Err(error(
+                        "environmentConflict",
+                        format!("安装器运行库声明不一致：{}", item.path),
+                    ));
+                }
+            }
+        }
         drop(zip);
+        let dependencies: Vec<_> = dependencies.into_values().collect();
+        work.plan(&dependencies, shared_root, &self.http);
+        parallel::map(&dependencies, work.workers, cancel, |item| {
+            self.acquire(item, game, shared_root, work)
+        })?;
         prepare_launcher_profile(game, cancel)?;
         let home = stage.join("installer-home");
         fs::create_dir_all(&home)?;
@@ -841,6 +930,27 @@ impl EnvironmentInstaller {
         }
         Ok((profile, digest.sha256))
     }
+}
+
+fn installer_module_hash(module: &Value, version: &str) -> Result<PackHashes> {
+    let coordinate = &module["component"];
+    let name = format!("neoforge-{version}-installer.jar");
+    if coordinate["group"] == "net.neoforged"
+        && coordinate["module"] == "neoforge"
+        && coordinate["version"] == version
+    {
+        for variant in modpack::array(module, "variants")? {
+            for file in variant["files"].as_array().into_iter().flatten() {
+                if file["name"] == name && file["url"] == name {
+                    return sha1(file);
+                }
+            }
+        }
+    }
+    Err(error(
+        "integrity",
+        "镜像模块描述缺少指定版本安装器的校验信息",
+    ))
 }
 
 // 官方安装器会改写此临时文件，重试时保留其有效结果；它从不发布到用户根目录。

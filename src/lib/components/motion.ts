@@ -42,6 +42,7 @@ const topLayer = "dialog:modal, .motion-popover:popover-open";
 export async function changePage(
   node: HTMLElement,
   direction: -1 | 1,
+  keepOverlayLive: boolean,
   update: () => void,
 ) {
   finishPageMotion();
@@ -55,6 +56,7 @@ export async function changePage(
     return commit();
   }
   if (
+    !keepOverlayLive &&
     typeof document.startViewTransition === "function" &&
     CSS.supports("selector(:active-view-transition)")
   ) {
@@ -71,7 +73,7 @@ export async function changePage(
     return transition.updateCallbackDone;
   }
 
-  // 较旧的 WebView 直接切换内容，再淡入新页面。
+  // 文档过渡快照会盖住普通浮层。导入浮窗需要实时绘制时，仅对内容节点做入场动画。
   await commit();
   if (revision !== pageMotionRevision || document.querySelector(topLayer)) return;
   const entrance = node.animate(

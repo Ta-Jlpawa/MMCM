@@ -279,8 +279,19 @@ impl ModProvider for SharedQueries {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
+        self.download_pack_file_with_budget(reference, file, target, cancel, progress, None)
+    }
+    fn download_pack_file_with_budget(
+        &self,
+        reference: &FileRef,
+        file: &RemoteFile,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        budget: Option<&crate::application::modpacks::transfer::ModTransfer<'_>>,
+    ) -> RemoteResult<()> {
         self.provider
-            .download_pack_file(reference, file, target, cancel, progress)
+            .download_pack_file_with_budget(reference, file, target, cancel, progress, budget)
     }
     fn download_file(
         &self,

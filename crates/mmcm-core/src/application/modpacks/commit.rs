@@ -31,6 +31,46 @@ fn verification_workers() -> usize {
         .min(4)
 }
 
+/// BootstrapLauncher 按文件名前缀排除类路径项。实例 ID 和共享客户端 JAR 的名称可以不同。
+fn exclude_shared_client(profile: &mut serde_json::Value) {
+    let (Some(id), Some(jar)) = (profile["id"].as_str(), profile["jar"].as_str()) else {
+        return;
+    };
+    if id == jar {
+        return;
+    }
+    let filename = format!("{jar}.jar");
+    let Some(args) = profile
+        .pointer_mut("/arguments/jvm")
+        .and_then(|args| args.as_array_mut())
+    else {
+        return;
+    };
+    let update = |arg: &mut serde_json::Value| {
+        if let Some(text) = arg.as_str()
+            && let Some(filters) = text.strip_prefix("-DignoreList=")
+            && !filters.is_empty()
+            && !filters
+                .trim_end_matches(',')
+                .split(',')
+                .any(|prefix| filename.starts_with(prefix))
+        {
+            *arg = serde_json::Value::String(format!("{},{filename}", text.trim_end_matches(',')));
+        }
+    };
+    for arg in args {
+        if let Some(value) = arg.get_mut("value") {
+            if let Some(values) = value.as_array_mut() {
+                values.iter_mut().for_each(&update);
+            } else {
+                update(value);
+            }
+        } else {
+            update(arg);
+        }
+    }
+}
+
 pub struct ImportTarget {
     store: CatalogStore,
     root_id: String,
@@ -196,7 +236,15 @@ impl ImportTarget {
     ) -> Result<(String, ChangeScope)> {
         files::cancelled(cancel)?;
         let stage = self.instance();
-        let profile = serde_json::to_vec_pretty(&self.launch_profile(installed)?)?;
+        let mut profile = self.launch_profile(installed)?;
+        if matches!(self.spec.loader, LoaderKind::Forge | LoaderKind::NeoForge) {
+            exclude_shared_client(&mut profile);
+        }
+        if let Some(index) = &installed.asset_index_override {
+            profile["assets"] = index["id"].clone();
+            profile["assetIndex"] = index.clone();
+        }
+        let profile = serde_json::to_vec_pretty(&profile)?;
         let stage_identity = platform::identity(&platform::directory_guard(&stage)?)?;
         let write = self.store.write()?;
         let _root_lease = platform::DirectoryMutex::acquire("Instance", &self.root_identity)?;

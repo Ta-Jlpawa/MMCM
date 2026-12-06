@@ -8,8 +8,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
-    hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::AtomicBool},
@@ -19,7 +19,7 @@ use std::{
 pub(super) struct RecentCache {
     directory: PathBuf,
     published: PathBuf,
-    locks: Arc<[Mutex<()>; 64]>,
+    locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
 pub(super) struct CacheAttempt {
@@ -72,7 +72,7 @@ impl CacheAttempt {
         RecentCache {
             directory: self.staging.path().to_owned(),
             published: self.published.clone(),
-            locks: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
+            locks: Default::default(),
         }
     }
 
@@ -117,17 +117,82 @@ impl RecentCache {
         progress: &mut dyn FnMut(u64, u64),
         fetch: impl FnOnce(&Path, &mut dyn FnMut(u64, u64)) -> Result<()>,
     ) -> Result<()> {
+        self.obtain_content(None, (hashes, size), target, cancel, progress, fetch)
+    }
+
+    pub fn obtain_content(
+        &self,
+        verified_mod: Option<&super::transfer::ModTransfer<'_>>,
+        (hashes, size): (&PackHashes, Option<u64>),
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+        fetch: impl FnOnce(&Path, &mut dyn FnMut(u64, u64)) -> Result<()>,
+    ) -> Result<()> {
         files::cancelled(cancel)?;
         let Some(key) = cache_key(hashes) else {
             return fetch(target, progress);
         };
-        let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
-        let _lock = self.locks[hasher.finish() as usize % self.locks.len()]
+        let lock_error = |_| error("packCache", "整合包文件缓存锁不可用");
+        let lock = self
+            .locks
             .lock()
-            .map_err(|_| error("packCache", "整合包文件缓存锁不可用"))?;
+            .map_err(|_| error("packCache", "缓存索引锁不可用"))?
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let _guard = lock.lock().map_err(lock_error)?;
         files::cancelled(cancel)?;
         let cached = self.directory.join(&key);
+        if let Some(transfer) = verified_mod {
+            let copy = |source: &Path, dest: &Path| {
+                super::transfer::copy(source, dest, hashes, size, cancel)
+            };
+            if cached.is_file() {
+                match copy(&cached, target) {
+                    Err(e) if e.code == "integrity" => fs::remove_file(&cached)?,
+                    result => return result,
+                }
+            }
+            let old = self.published.join(&key);
+            let Ok(incoming) = tempfile::Builder::new()
+                .prefix(".incoming-")
+                .tempdir_in(&self.directory)
+            else {
+                if old.is_file() {
+                    match copy(&old, target) {
+                        Err(e) if e.code == "integrity" => (),
+                        result => return result,
+                    }
+                }
+                return fetch(target, progress);
+            };
+            let staged = incoming.path().join("content");
+            let reused = if old.is_file() {
+                match copy(&old, &staged) {
+                    Ok(()) => true,
+                    Err(e) if e.code == "integrity" => false,
+                    Err(e) => return Err(e),
+                }
+            } else {
+                false
+            };
+            if !reused {
+                fetch(&staged, progress)?;
+            }
+            // 在复制到实例时校验缓存候选，只有通过完整校验的内容才会发布。
+            if let Some(mut handle) = transfer.take_verified()
+                && cfg!(windows)
+            {
+                let result = super::transfer::copy_verified(&mut handle, target, cancel);
+                drop(handle);
+                let _ = platform::install_new(&cached, &staged);
+                return result;
+            }
+            copy(&staged, target)?;
+            let _ = platform::install_new(&cached, &staged);
+            return Ok(());
+        }
         if cached.is_file() && files::verify(&cached, hashes, size, cancel).is_ok() {
             return files::copy(&cached, target, hashes, cancel, progress);
         }

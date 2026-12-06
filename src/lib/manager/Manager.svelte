@@ -515,7 +515,7 @@
     if (request !== navigationRequest) return;
     const order = Object.keys(titles);
     const direction = order.indexOf(next) < order.indexOf(section) ? -1 : 1;
-    await changePage(overview, direction, () => {
+    await changePage(overview, direction, keepPackImport, () => {
       if (request !== navigationRequest) return;
       packGroup = exportGroup;
       onlineOpen = false;

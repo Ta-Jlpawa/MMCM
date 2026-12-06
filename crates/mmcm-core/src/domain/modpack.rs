@@ -159,6 +159,7 @@ pub struct PackImportSettings {
     pub auto_install_loader: bool,
     pub auto_download_java: bool,
     pub download_concurrency: u8,
+    pub segmented_downloads: bool,
 }
 impl Default for PackImportSettings {
     fn default() -> Self {
@@ -167,6 +168,7 @@ impl Default for PackImportSettings {
             auto_install_loader: true,
             auto_download_java: false,
             download_concurrency: 12,
+            segmented_downloads: true,
         }
     }
 }

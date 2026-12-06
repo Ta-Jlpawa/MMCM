@@ -1,4 +1,5 @@
 //! 公开整合包文件与官方环境资源的下载策略，不接收任何平台密钥。
+use super::transfer::{self, ByteRange, ModTransfer};
 use super::{cache::RecentCache, files, session::Job};
 use crate::{
     adapters::{
@@ -31,8 +32,10 @@ pub enum DownloadKind {
     ModrinthMirror,
     CurseforgeFile { mirror: bool },
     Environment,
+    BmclApi,
     Runtime,
 }
+#[derive(Clone, Copy)]
 pub struct DownloadSpec<'a> {
     pub url: &'a str,
     pub kind: DownloadKind,
@@ -44,6 +47,7 @@ pub struct PackHttp {
     clients: Arc<Mutex<BTreeMap<String, (Instant, Client)>>>,
     recent: Option<RecentCache>,
     workers: usize,
+    segmented_downloads: bool,
     #[cfg(feature = "transaction-test-hooks")]
     test_origin: Option<String>,
 }
@@ -51,9 +55,16 @@ impl PackHttp {
     pub fn new() -> Self {
         Self::default()
     }
-    pub(super) fn with_workers(mut self, workers: usize) -> Self {
-        self.workers = workers;
+    pub(super) fn with_import_settings(
+        mut self,
+        settings: crate::domain::PackImportSettings,
+    ) -> Self {
+        self.workers = settings.workers();
+        self.segmented_downloads = settings.segmented_downloads;
         self
+    }
+    pub(super) fn mod_budget(&self, files: usize) -> transfer::SegmentBudget {
+        transfer::SegmentBudget::new(self.workers(), files, self.segmented_downloads)
     }
     pub(super) fn workers(&self) -> usize {
         self.workers.max(1)
@@ -71,17 +82,19 @@ impl PackHttp {
         settings: DownloadSources,
         destination: &Path,
         job: &Job,
+        budget: Option<&ModTransfer<'_>>,
     ) -> Result<()> {
         let PackFileSource::Public { hashes, .. } = &file.source else {
             return Err(error("invalidEntry", "文件没有公开下载地址"));
         };
         self.obtain_for_import(
+            budget,
             (hashes, file.size),
             &file.path,
             destination,
             job,
             |target, progress| {
-                self.download_public_uncached(file, settings, target, &job.cancel, progress)
+                self.download_public_uncached(file, settings, target, &job.cancel, progress, budget)
             },
         )
     }
@@ -94,6 +107,7 @@ impl PackHttp {
         job: &Job,
     ) -> Result<()> {
         self.obtain_for_import(
+            None,
             (spec.hashes, spec.size),
             path,
             target,
@@ -104,6 +118,7 @@ impl PackHttp {
 
     pub(super) fn obtain_for_import(
         &self,
+        verified_mod: Option<&ModTransfer<'_>>,
         (hashes, size): (&PackHashes, Option<u64>),
         path: &str,
         target: &Path,
@@ -114,9 +129,9 @@ impl PackHttp {
             return job.download(path, size, |progress| fetch(target, progress));
         };
         let mut transferred = false;
-        let result = cache.obtain(
-            hashes,
-            size,
+        let result = cache.obtain_content(
+            verified_mod,
+            (hashes, size),
             target,
             &job.cancel,
             &mut |_, _| {},
@@ -138,6 +153,7 @@ impl PackHttp {
         destination: &Path,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
+        budget: Option<&ModTransfer<'_>>,
     ) -> Result<()> {
         let PackFileSource::Public { urls, hashes } = &file.source else {
             return Err(error("invalidEntry", "文件没有公开下载地址"));
@@ -158,6 +174,17 @@ impl PackHttp {
                 progress(0, file.size.unwrap_or(0));
             }
             started = true;
+            if let Some(budget) = budget {
+                return transfer::download(
+                    destination,
+                    hashes,
+                    file.size,
+                    budget,
+                    cancel,
+                    progress,
+                    &|range| self.response_range(url, kind, cancel, range, true),
+                );
+            }
             self.download_uncached(
                 DownloadSpec {
                     url,
@@ -266,6 +293,17 @@ impl PackHttp {
         limit: u64,
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>> {
+        environment_fallback(url, kind, cancel, |url, kind| {
+            self.read_bytes(url, kind, limit, cancel)
+        })
+    }
+    fn read_bytes(
+        &self,
+        url: &str,
+        kind: DownloadKind,
+        limit: u64,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>> {
         let mut response = self.response(url, kind, cancel)?.take(limit + 1);
         let mut result = vec![];
         let mut buffer = [0u8; 16384];
@@ -308,6 +346,22 @@ impl PackHttp {
         self.download_uncached(spec, target, cancel, progress)
     }
     fn download_uncached(
+        &self,
+        spec: DownloadSpec<'_>,
+        target: &Path,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<()> {
+        let mut first = true;
+        environment_fallback(spec.url, spec.kind, cancel, |url, kind| {
+            if !first {
+                progress(0, spec.size.unwrap_or(0));
+            }
+            first = false;
+            self.download_once(DownloadSpec { url, kind, ..spec }, target, cancel, progress)
+        })
+    }
+    fn download_once(
         &self,
         spec: DownloadSpec<'_>,
         target: &Path,
@@ -361,17 +415,18 @@ impl PackHttp {
         }
         result
     }
-    fn client(&self, host: &str) -> Result<Client> {
+    fn client(&self, host: &str, port: u16) -> Result<Client> {
+        let authority = format!("{host}:{port}");
         let mut clients = self
             .clients
             .lock()
             .map_err(|_| error("internal", "下载连接缓存不可用"))?;
-        if let Some((created, client)) = clients.get(host)
+        if let Some((created, client)) = clients.get(&authority)
             && created.elapsed() < Duration::from_secs(60)
         {
             return Ok(client.clone());
         }
-        let addresses: Vec<SocketAddr> = (host, 443)
+        let addresses: Vec<SocketAddr> = (host, port)
             .to_socket_addrs()
             .map_err(|_| error("network", "无法解析下载主机"))?
             .collect();
@@ -388,66 +443,103 @@ impl PackHttp {
             .resolve_to_addrs(host, &addresses)
             .build()
             .map_err(|_| error("network", "无法创建下载连接"))?;
-        clients.insert(host.into(), (Instant::now(), client.clone()));
+        clients.insert(authority, (Instant::now(), client.clone()));
         Ok(client)
     }
     fn response(&self, url: &str, kind: DownloadKind, cancel: &AtomicBool) -> Result<Response> {
+        self.response_range(url, kind, cancel, None, false)
+    }
+    fn response_range(
+        &self,
+        url: &str,
+        kind: DownloadKind,
+        cancel: &AtomicBool,
+        range: Option<ByteRange<'_>>,
+        mod_transfer: bool,
+    ) -> Result<Response> {
+        let check_status = |response: Response| {
+            if mod_transfer && matches!(response.status().as_u16(), 416 | 429 | 500..=599) {
+                Ok(response)
+            } else {
+                checked(response)
+            }
+        };
         let mut url = Url::parse(url).map_err(|_| error("packUrl", "下载地址无效"))?;
-        for _ in 0..6 {
+        for hop in 0..6 {
             files::cancelled(cancel)?;
-            validate_url(&url, kind)?;
+            if matches!(kind, DownloadKind::BmclApi) && hop > 0 {
+                // BMCLAPI 可委派到使用独立域名及端口的分发节点，每一跳仍固定公网 DNS。
+                validate_https(&url, true)?;
+            } else {
+                validate_url(&url, kind)?;
+            }
             #[cfg(feature = "transaction-test-hooks")]
             if let Some(origin) = &self.test_origin {
                 let mut testing = Url::parse(origin).expect("已验证测试地址");
-                if url.host_str() == Some(MCIM_HOST) {
-                    testing.set_path(&format!("/{MCIM_HOST}{}", url.path()));
+                if matches!(url.host_str(), Some(MCIM_HOST | BMCL_HOST)) {
+                    testing.set_path(&format!("/{}{}", url.host_str().unwrap(), url.path()));
                 } else {
                     testing.set_path(url.path());
                 }
                 testing.set_query(url.query());
-                let response = Client::builder()
+                let builder = Client::builder()
                     .no_proxy()
                     .timeout(Duration::from_secs(3))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .map_err(|_| error("network", "客户端不可用"))?
-                    .get(testing)
+                    .get(testing);
+                let response = transfer::headers(builder, range)
                     .send()
                     .map_err(|_| error("network", "测试连接失败"))?;
                 if response.status().is_redirection() {
-                    url = redirect(&url, &response)?;
+                    url = redirect(&url, &response, kind)?;
                     continue;
                 }
-                return checked(response);
+                return check_status(response);
             }
             let host = url
                 .host_str()
                 .ok_or_else(|| error("packUrl", "下载地址缺少主机"))?;
-            let client = self.client(host)?;
-            let response = client.get(url.clone()).send().map_err(|e| {
-                let reason = if e.is_timeout() {
-                    "连接或响应超时"
-                } else {
-                    "无法建立连接"
-                };
-                error("network", format!("{host}：{reason}，请检查网络后重试"))
-            })?;
+            let client = self.client(host, url.port_or_known_default().unwrap_or(443))?;
+            let response = transfer::headers(client.get(url.clone()), range)
+                .send()
+                .map_err(|e| {
+                    let reason = if e.is_timeout() {
+                        "连接或响应超时"
+                    } else {
+                        "无法建立连接"
+                    };
+                    error("network", format!("{host}：{reason}，请检查网络后重试"))
+                })?;
             if response.status().is_redirection() {
-                url = redirect(&url, &response)?;
+                url = redirect(&url, &response, kind)?;
                 continue;
             }
-            return checked(response);
+            return check_status(response);
         }
         Err(error("packUrl", "下载重定向次数超出预算"))
     }
 }
-fn redirect(base: &Url, response: &Response) -> Result<Url> {
+fn redirect(base: &Url, response: &Response, kind: DownloadKind) -> Result<Url> {
     let value = response
         .headers()
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| error("packUrl", "无效重定向"))?;
-    base.join(value).map_err(|_| error("packUrl", "无效重定向"))
+    let next = base
+        .join(value)
+        .map_err(|_| error("packUrl", "无效重定向"))?;
+    // 官方镜像入口和 CERNET 调度入口可选择节点，普通分发节点只跟随同源跳转。
+    if matches!(kind, DownloadKind::BmclApi)
+        && base.host_str() != Some(BMCL_HOST)
+        && !(base.host_str() == Some("mirrors.cernet.edu.cn")
+            && base.path().starts_with("/bmclapi/"))
+        && next.origin() != base.origin()
+    {
+        return Err(error("packUrl", "BMCLAPI 分发节点跳转到未授权主机"));
+    }
+    Ok(next)
 }
 fn checked(response: Response) -> Result<Response> {
     let code = response.status().as_u16();
@@ -508,15 +600,78 @@ fn source_url(
     };
     Some((url, kind))
 }
-pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
+const BMCL_HOST: &str = "bmclapi2.bangbang93.com";
+
+pub(super) fn bmcl_url(raw: &str) -> Option<Url> {
+    let mut url = Url::parse(raw).ok()?;
+    validate_url(&url, DownloadKind::Environment).ok()?;
+    let path = match url.host_str()? {
+        "maven.neoforged.net" => format!("/maven/{}", url.path().strip_prefix("/releases/")?),
+        "maven.minecraftforge.net" | "maven.fabricmc.net" | "libraries.minecraft.net" => {
+            format!("/maven{}", url.path())
+        }
+        "meta.fabricmc.net" => format!("/fabric-meta{}", url.path()),
+        "resources.download.minecraft.net" => format!("/assets{}", url.path()),
+        "piston-data.mojang.com"
+        | "piston-meta.mojang.com"
+        | "launcher.mojang.com"
+        | "launchermeta.mojang.com" => url.path().to_owned(),
+        _ => return None,
+    };
+    url.set_host(Some(BMCL_HOST)).ok()?;
+    url.set_path(&path);
+    Some(url)
+}
+
+pub(super) fn source_unavailable(e: &crate::domain::CommandError) -> bool {
+    matches!(
+        e.code.as_str(),
+        "network" | "downloadInterrupted" | "rateLimited" | "unavailable" | "accessCondition"
+    )
+}
+fn environment_fallback<T>(
+    url: &str,
+    kind: DownloadKind,
+    cancel: &AtomicBool,
+    mut fetch: impl FnMut(&str, DownloadKind) -> Result<T>,
+) -> Result<T> {
+    let official = match fetch(url, kind) {
+        Err(e) if matches!(kind, DownloadKind::Environment) && source_unavailable(&e) => e,
+        result => return result,
+    };
+    files::cancelled(cancel)?;
+    let Some(mirror) = bmcl_url(url) else {
+        return Err(official);
+    };
+    fetch(mirror.as_str(), DownloadKind::BmclApi).map_err(|mut e| {
+        if e.code != "cancelled" {
+            e.message = format!("官方源：{}。BMCLAPI：{}", official.message, e.message);
+        }
+        e
+    })
+}
+
+fn validate_https(url: &Url, allow_node_port: bool) -> Result<()> {
     if url.scheme() != "https"
-        || url.port_or_known_default() != Some(443)
+        || (!allow_node_port && url.port_or_known_default() != Some(443))
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
     {
         return Err(error("packUrl", "只支持无凭据的 HTTPS 公网下载"));
     }
+    if url.query_pairs().any(|(k, _)| {
+        matches!(
+            k.to_ascii_lowercase().as_str(),
+            "api-key" | "apikey" | "access_token" | "password"
+        )
+    }) {
+        return Err(error("packUrl", "下载地址不能携带私有凭据"));
+    }
+    Ok(())
+}
+pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
+    validate_https(url, false)?;
     let host = url.host_str().unwrap_or("");
     if matches!(kind, DownloadKind::PackWithoutModrinth) && host == "cdn.modrinth.com" {
         return Err(error(
@@ -538,6 +693,7 @@ pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
         DownloadKind::ModrinthMirror => allowed_modrinth_mirror(url),
         DownloadKind::CurseforgeFile { mirror } => forge_file(url) && (mirror || host != MCIM_HOST),
         DownloadKind::Runtime => common || host == "api.adoptium.net",
+        DownloadKind::BmclApi => host == BMCL_HOST,
         DownloadKind::Environment => matches!(
             host,
             "piston-meta.mojang.com"
@@ -558,14 +714,6 @@ pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
             "unsupportedDownloadHost",
             format!("未支持的下载主机：{host}；可提供摘要一致的本地文件"),
         ));
-    }
-    if url.query_pairs().any(|(k, _)| {
-        matches!(
-            k.to_ascii_lowercase().as_str(),
-            "api-key" | "apikey" | "access_token" | "password"
-        )
-    }) {
-        return Err(error("packUrl", "下载地址不能携带私有凭据"));
     }
     Ok(())
 }

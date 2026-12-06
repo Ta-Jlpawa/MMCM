@@ -98,7 +98,7 @@ pub(super) fn execute(
     pack.archive_sha256 = hash;
     let cache = CacheAttempt::open(service.library.data_paths().data_root());
     let mut service = service.clone();
-    service.http = service.http.with_workers(settings.workers());
+    service.http = service.http.with_import_settings(settings);
     match &cache {
         Ok(attempt) => service.http = service.http.with_recent(attempt.cache()),
         Err(failure) => pack
@@ -317,6 +317,14 @@ fn run(
                         .path()
                         .ok_or_else(|| error("internal", "无法定位冲突的共享文件"))?;
                     installed.shared.retain(|(relative, _, _)| relative != path);
+                    if installed
+                        .asset_index_override
+                        .as_ref()
+                        .and_then(|v| v["id"].as_str())
+                        .is_some_and(|id| path == format!("assets/indexes/{id}.json"))
+                    {
+                        installed.asset_index_override = None;
+                    }
                     installed.complete = false;
                     installed.warnings.push(format!(
                         "已跳过受影响的环境文件 {path}。请按环境安装说明补装。"
@@ -556,12 +564,23 @@ fn acquire(
         let mut errors = vec![];
         let mut missing = vec![];
         let mut replaceable = vec![];
-        let pending: Vec<_> = files
+        let mut pending: Vec<_> = files
             .iter()
             .copied()
             .filter(|f| !done.contains(&f.id))
             .map(|f| (f, replacements.remove(&f.id)))
             .collect();
+        pending.sort_by_cached_key(|(file, replacement)| {
+            let local = replacement.is_some()
+                || proof(file, remote).is_ok_and(|(hashes, key)| {
+                    library_matches.contains_key(&key)
+                        || http
+                            .recent()
+                            .is_some_and(|cache| cache.has_candidate(&hashes))
+                });
+            (local, std::cmp::Reverse(file.size.unwrap_or(0)))
+        });
+        let budget = http.mod_budget(pending.len());
         let sources = service.online.download_sources();
         let results = parallel::map(
             &pending,
@@ -569,6 +588,9 @@ fn acquire(
             &job.cancel,
             |(file, replacement)| {
                 let file = *file;
+                let mod_budget = file
+                    .is_mod
+                    .then(|| super::transfer::ModTransfer::new(&budget));
                 let (hashes, key) = proof(file, remote)?;
                 let _parents = files::mkdir_parents(&instance, &file.path)?;
                 let output = files::child(&instance, &file.path)?;
@@ -580,12 +602,16 @@ fn acquire(
                 });
                 let result = if let Some(path) = local {
                     let copy = |target: &Path, progress: &mut dyn FnMut(u64, u64)| {
-                        files::copy(path, target, &hashes, &job.cancel, progress)
+                        if file.is_mod {
+                            super::transfer::copy(path, target, &hashes, file.size, &job.cancel)
+                        } else {
+                            files::copy(path, target, &hashes, &job.cancel, progress)
+                        }
                     };
                     let result = match http.recent() {
-                        Some(cache) => cache.obtain(
-                            &hashes,
-                            file.size,
+                        Some(cache) => cache.obtain_content(
+                            mod_budget.as_ref(),
+                            (&hashes, file.size),
                             &output,
                             &job.cancel,
                             &mut |_, _| {},
@@ -599,6 +625,7 @@ fn acquire(
                     result
                 } else if let PackFileSource::Platform { reference } = &file.source {
                     http.obtain_for_import(
+                        mod_budget.as_ref(),
                         (&hashes, file.size),
                         &file.path,
                         &output,
@@ -608,17 +635,18 @@ fn acquire(
                             if let Some(e) = &resolution.unavailable {
                                 return Err(e.clone().into());
                             }
-                            service.online.download_pack_file(
+                            service.online.download_pack_file_with_budget(
                                 reference,
                                 resolution.file.as_ref().expect("已确认文件元数据"),
                                 destination,
                                 &job.cancel,
                                 progress,
+                                mod_budget.as_ref(),
                             )
                         },
                     )
                 } else {
-                    http.download_public(file, sources, &output, job)
+                    http.download_public(file, sources, &output, job, mod_budget.as_ref())
                 };
                 if result.is_ok() {
                     if let (Some(cache), Some(resolution)) = (http.recent(), remote.get(&file.id)) {
@@ -626,6 +654,7 @@ fn acquire(
                     }
                     job.file_completed();
                 }
+                budget.file_finished();
                 Ok((file, hashes, result))
             },
         )?;
