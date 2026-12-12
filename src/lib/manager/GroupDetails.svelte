@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Selection } from "../components/selection.svelte";
+  import FileChoice from "../components/FileChoice.svelte";
   import { rearrange } from "../components/motion";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import Dropdown from "../components/Dropdown.svelte";
@@ -15,6 +17,7 @@
     tags,
     currentGroup,
     busy,
+    selection,
     onsave,
     oncopy,
     ondelete,
@@ -32,13 +35,14 @@
     tags: Record<string, string[]>;
     currentGroup: ModGroup | undefined;
     busy: boolean;
+    selection: Selection;
     onsave: () => void;
     oncopy: () => void;
     ondelete: () => void;
     onexport: () => void;
     onmembers: () => void;
     onrepair: (id: string) => void;
-    onbulk: (enabled: boolean) => void;
+    onbulk: (enabled: boolean, ids: string[]) => void;
     onapply: () => void;
   } = $props();
   const groupId = $derived(currentGroup?.id || "");
@@ -55,6 +59,13 @@
       return { entry, file, key: file ? keyFor(file) : entry.fileId };
     }).sort((a, b) => compareNames(a.key, b.key));
   });
+  function bulk(enabled: boolean) {
+    selection.start({
+      label: enabled ? "批量启用" : "批量禁用",
+      page: () => members.map(({ entry }) => entry.fileId),
+      apply: ids => onbulk(enabled, ids),
+    });
+  }
 </script>
 
 <div class="editor-panel">
@@ -88,12 +99,10 @@
     <button disabled={busy} onclick={onmembers}>修改组内模组</button>
   </div>
   <div class="selection-bar">
-    <button disabled={!editor.selected.length} onclick={() => onbulk(true)}
-      >选中启用</button
-    >
-    <button disabled={!editor.selected.length} onclick={() => onbulk(false)}
-      >选中禁用</button
-    >
+    {#if !selection.operation}
+      <button disabled={busy || !members.length} onclick={() => bulk(true)}>批量启用</button>
+      <button disabled={busy || !members.length} onclick={() => bulk(false)}>批量禁用</button>
+    {/if}
     <span class="spacer"></span>
     <Dropdown
       label="组内排序"
@@ -105,15 +114,9 @@
   <div class="group-files">
     {#each members as { entry: e, file: f } (e.fileId)}
       <div class="file-row" animate:rearrange>
-        <input
-          type="checkbox"
-          aria-label={`选择 ${f?.name || e.fileId}`}
-          checked={editor.selected.includes(e.fileId)}
-          onchange={() =>
-            (editor.selected = editor.selected.includes(e.fileId)
-              ? editor.selected.filter((v) => v !== e.fileId)
-              : [...editor.selected, e.fileId])}
-        />
+        {#if selection.operation}
+          <FileChoice {selection} id={e.fileId} name={f?.name || e.fileId} />
+        {/if}
         {#if f}<ModFileInfo file={f} {tags} /><ModVersions
             file={f}
           />{:else}<span class="grow"
@@ -122,7 +125,7 @@
         <span class="badge">{e.enabled ? "启用" : "禁用"}</span>
         {#if !f || f.missing}
           <span class="badge warning-text">失效</span>
-          <button disabled={busy || !groupId} onclick={() => onrepair(e.fileId)}
+          <button disabled={busy || !!selection.operation || !groupId} onclick={() => onrepair(e.fileId)}
             >修复</button
           >
         {/if}

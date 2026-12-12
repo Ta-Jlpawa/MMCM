@@ -3,7 +3,7 @@
   import ConfigEditor from "./ConfigEditor.svelte";
   import GroupDetails from "./GroupDetails.svelte";
   import Dropdown from "../components/Dropdown.svelte";
-  import ActionIcon from "../components/ActionIcon.svelte";
+  import ActionIcon, { refreshPath } from "../components/ActionIcon.svelte";
   import { groupLoaders } from "./selectOptions";
   import LibraryPage from "./LibraryPage.svelte";
   import { createLibraryBrowser } from "./libraryBrowser.svelte";
@@ -25,6 +25,9 @@
   import Modal from "../components/Modal.svelte";
   import ModFileInfo from "./ModFileInfo.svelte";
   import OnlinePanel from "./OnlinePanel.svelte";
+  import { Selection } from "../components/selection.svelte";
+  import SelectionBar from "../components/SelectionBar.svelte";
+  import SelectionMenu from "../components/SelectionMenu.svelte";
   import Toasts from "../components/Toasts.svelte";
   import { notify } from "../components/toasts";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -70,9 +73,8 @@
   let navigationRequest = 0;
   let refreshing = $state(false);
   let busy = $state(false),
-    message = $state(""),
     error = $state("");
-  let groupSaveMessage = $state<{ text: string; failed: boolean } | null>(null);
+  const selection = new Selection();
   let groupDetailVisit = 0;
   let libraryPath = $state(""),
     residuals = $state<string[]>([]);
@@ -89,8 +91,7 @@
     libraryFile,
     dependencyNames,
   } = libraryBrowser;
-  let selectedPaths = $state<string[]>([]);
-  let groupSelected = $derived(groupEditor.selected);
+  let pendingPaths = $state<string[]>([]);
   let instanceId = $state(""),
     targetInstance = $state(""),
     groupId = $state("");
@@ -116,6 +117,7 @@
   function openConfig(file: InstanceFile) {
     if (!currentInstance || !file.mods.length) return;
     finishPageMotion();
+    selection.cancel(false);
     editorOrigin = document.activeElement as HTMLElement;
     editing = {instance: currentInstance.id, file, modId: (file.mods.find(m => !m.nestedPath) ?? file.mods[0]).id};
   }
@@ -193,7 +195,7 @@
             .includes(memberSearch.toLowerCase())),
     ),
   );
-  let groupEntrySort = $derived(groupEditor.sort);
+  const memberFiles = $derived(memberMatches.slice(memberPage * 50, memberPage * 50 + 50));
   let rootManagerOpen = $state(false),
     rootPath = $state(""),
     rootIsolated = $state(true);
@@ -345,20 +347,17 @@
   function focusPanel(node: HTMLElement) {
     node.focus({ preventScroll: true });
   }
-  function resetGroupSaveMessage() {
-    groupDetailVisit += 1;
-    groupSaveMessage = null;
-  }
   function openPanel(kind: typeof panel) {
     finishPageMotion();
-    resetGroupSaveMessage();
+    groupDetailVisit++;
     panelOrigin = document.activeElement as HTMLElement;
     if (kind === "instance" && panel !== kind) instanceListReady = false;
     panel = kind;
   }
   async function closePanel() {
     if (migrationBlocked) return;
-    resetGroupSaveMessage();
+    groupDetailVisit++;
+    selection.cancel(false);
     onlineOpen = false;
     recordsOpen = false;
     panel = "";
@@ -369,15 +368,19 @@
   function handleEscape(event: KeyboardEvent) {
     if (
       event.key !== "Escape" ||
-      !panel ||
+      (!panel && !selection.operation) ||
       event.defaultPrevented ||
       event.repeat ||
       event.isComposing ||
       event.keyCode === 229 ||
-      document.querySelector("dialog:modal, [popover]:popover-open")
+      document.querySelector("dialog:modal, .motion-popover:popover-open")
     )
       return;
     event.preventDefault();
+    if (selection.operation) {
+      selection.cancel();
+      return;
+    }
     if (editing) {
       editor?.requestExit();
       return;
@@ -443,9 +446,10 @@
   async function loadInstance(id: string, forceRefresh = false) {
     const result = await browser.open(id, forceRefresh);
     if (result && panel === "instance" && instanceId === id) {
-      if (selectedPaths.length) {
+      if (pendingPaths.length || selection.ids.length) {
         const present = new Set(result.map((file) => file.path));
-        selectedPaths = selectedPaths.filter((path) => present.has(path));
+        pendingPaths = pendingPaths.filter(path => present.has(path));
+        selection.ids = selection.ids.filter(path => present.has(path));
       }
       libraryBrowser.page = Math.min(
         libraryBrowser.page,
@@ -461,11 +465,8 @@
       await groupRefresh;
       await work();
     } catch (e) {
-      if (groupSaveVisit !== undefined) {
-        reportOperation(formatError(e), groupSaveVisit, true);
-      } else {
-        error = formatError(e);
-        failureMessage = error;
+      if (groupSaveVisit === undefined || groupSaveVisit === groupDetailVisit) {
+        failureMessage = formatError(e);
         failureOpen = true;
       }
     } finally {
@@ -481,6 +482,10 @@
     void loadCounts();
   }
   function reconcileCatalog() {
+    if (section === "library" && selection.ids.length) {
+      const present = new Set(data.files.map(file => file.id));
+      selection.ids = selection.ids.filter(id => present.has(id));
+    }
     if (!data.instances.some((i) => i.id === instanceId))
       instanceId = data.instances[0]?.id || "";
     if (!data.instances.some((i) => i.id === targetInstance))
@@ -492,14 +497,14 @@
         if (panel === "group") void closePanel();
       }
     }
-    libraryBrowser.selected = libraryBrowser.selected.filter((id) =>
-      data.files.some((f) => f.id === id),
-    );
     if (panel === "instance" && form.id) {
       const saved = data.instances.find((i) => i.id === form.id);
       if (saved) {
         form = clone(saved);
-      } else panel = "";
+      } else {
+        selection.cancel(false);
+        panel = "";
+      }
     }
     if (libraryBrowser.detail)
       libraryBrowser.detail =
@@ -540,17 +545,17 @@
     const direction = order.indexOf(next) < order.indexOf(section) ? -1 : 1;
     await changePage(overview, direction, keepPackImport, () => {
       if (request !== navigationRequest) return;
+      selection.cancel(false);
       packGroup = exportGroup;
       onlineOpen = false;
       recordsOpen = false;
-      resetGroupSaveMessage();
+      groupDetailVisit++;
       panel = "";
       browser.close();
       section = next;
       libraryBrowser.search = "";
       libraryBrowser.page = 0;
-      selectedPaths = [];
-      message = "";
+      pendingPaths = [];
     });
     if (request === navigationRequest && next === "instances") void loadCounts();
   }
@@ -567,11 +572,6 @@
       ].join("\n");
     });
   }
-  function reportOperation(feedback: string, groupSaveVisit?: number, failed = false) {
-    if (groupSaveVisit === undefined) message = feedback;
-    else if (groupSaveVisit === groupDetailVisit && panel === "group")
-      groupSaveMessage = { text: feedback, failed };
-  }
   async function propose(intent: LibraryIntent) {
     const append =
       (intent.kind === "apply" && intent.mode === "append") ||
@@ -586,7 +586,7 @@
       const decision = await operations.prepare(intent);
       dialogOpen = false;
       if (decision === "unchanged") {
-        message = ["已一致", ...(operations.preview?.notices || [])].join("\n");
+        notify(["已一致", ...(operations.preview?.notices || [])].join("\n"), "info");
         operations.clear();
         await load();
         if (rootIntent(intent)) rootManagerOpen = true;
@@ -630,14 +630,6 @@
     const groupIds = new Set(data.groups.map((g) => g.id));
     const instanceIds = new Set(data.instances.map((i) => i.id));
     const { result, skipped, intent } = await operations.commit();
-    if (!result.success && groupSaveVisit === undefined) {
-      failureMessage =
-        result.message +
-        (result.residualDirectory
-          ? `\n保留位置：${result.residualDirectory}`
-          : "");
-      failureOpen = true;
-    }
     const feedback = [
       result.message,
       ...(result.residualDirectory
@@ -646,7 +638,14 @@
       ...notices,
       ...skipped,
     ].join("\n");
-    reportOperation(feedback, groupSaveVisit, !result.success);
+    if (groupSaveVisit === undefined || groupSaveVisit === groupDetailVisit) {
+      if (result.success) {
+        notify(feedback, result.residualDirectory || skipped.length ? "warning" : "success");
+      } else {
+        failureMessage = feedback;
+        failureOpen = true;
+      }
+    }
     await refreshChanges(result.scope);
     if (groupSaveVisit === undefined || groupSaveVisit === groupDetailVisit) {
       if (intent?.kind === "saveGroup") groupEditor.reconcile(data.groups, true);
@@ -670,7 +669,7 @@
         void loadInstance(instanceId, true);
       }
     }
-    selectedPaths = [];
+    pendingPaths = [];
     if (rootIntent(intent)) {
       rootManagerOpen = true;
       rootPath = "";
@@ -697,7 +696,6 @@
     groupId = id;
     const g = data.groups.find((g) => g.id === id);
     if (g) groupEditor.draft = clone(g);
-    groupEditor.selected = [];
     openPanel("group");
     void refreshGroupFiles(id);
   }
@@ -748,13 +746,11 @@
   function newGroup() {
     groupId = "";
     groupEditor.draft = { ...emptyGroup(), name: "新 Mod 组" };
-    groupEditor.selected = [];
     openPanel("group");
   }
   async function saveGroup() {
     const groupSaveVisit = groupDetailVisit;
     const group = clone(draft);
-    groupSaveMessage = null;
     await perform(async () => {
       const plan = await operations.stage({ kind: "saveGroup", group });
       if (plan.blockers.length) {
@@ -827,7 +823,6 @@
           draft.entries.find((e) => e.fileId === fileId)?.enabled ?? true,
       })),
     };
-    groupEditor.selected = groupSelected.filter((id) => chosen.includes(id));
     memberPicker = false;
   }
   function pickLibraryFiles() {
@@ -907,11 +902,12 @@
       await commitPreview({ notices: plan.notices });
     });
   }
-  function bulkGroup(enabled: boolean) {
+  function bulkGroup(enabled: boolean, ids: string[]) {
+    const selected = new Set(ids);
     groupEditor.draft = {
       ...draft,
       entries: draft.entries.map((e) =>
-        groupSelected.includes(e.fileId) ? { ...e, enabled } : e,
+        selected.has(e.fileId) ? { ...e, enabled } : e,
       ),
     };
   }
@@ -968,11 +964,11 @@
       await commitPreview();
     });
   }
-  async function instanceAction(action: InstanceActionKind) {
+  async function instanceAction(action: InstanceActionKind, paths: string[]) {
     await propose({
       kind: "instanceAction",
       instanceId,
-      paths: selectedPaths,
+      paths,
       action,
       targetId: targetInstance || null,
       groupName: groupName || null,
@@ -983,7 +979,7 @@
     instanceId = id;
     form = clone(data.instances.find((i) => i.id === id)!);
     importMods = false;
-    selectedPaths = [];
+    pendingPaths = [];
     libraryBrowser.search = "";
     libraryBrowser.page = 0;
     openPanel("instance");
@@ -1019,7 +1015,7 @@
 
 <svelte:window onkeydown={handleEscape} />
 
-{#snippet modalWindowTitlebar()}<TitleBar section={titles[section]} />{/snippet}
+{#snippet modalWindowTitlebar()}<TitleBar section={section === "instances" ? undefined : titles[section]} />{/snippet}
 <div class="manager-shell">
   <TitleBar />
   <aside class="navigation">
@@ -1049,14 +1045,17 @@
       {/each}
     </nav>
   </aside>
-  <main>
+  <main class:selecting={!!selection.operation}>
     <div class="overview" data-motion-page bind:this={overview} inert={panel !== ""}>
+      {#if section === "library" && selection.operation}
+        <SelectionBar {selection} {busy} />
+      {/if}
       <header class="page-header">
         <h1>{titles[section]}</h1>
         {#if section !== "modpacks" && section !== "settings"}
           <button class="refresh-button" aria-busy={refreshing} disabled={busy} onclick={refresh}>
             <svg viewBox="0 0 20 20" aria-hidden="true"
-              ><path d="M16 8a6 6 0 1 0 .3 4M16 4v4h-4" /></svg
+              ><path d={refreshPath} /></svg
             >
             {busy ? "处理中…" : "刷新"}
           </button>
@@ -1065,6 +1064,7 @@
       {@render notices()}
       {#if section === "library"}
         <LibraryPage
+          {selection}
           {busy}
           model={libraryBrowser}
           tags={data.tags}
@@ -1216,7 +1216,7 @@
           {libraryPath}
           {residuals}
           {propose}
-          onmessage={(value) => (message = value)}
+          onmessage={notify}
         />
       {/if}
       {#if section === "modpacks" || keepPackImport}
@@ -1237,25 +1237,19 @@
         aria-label="Mod 组详细编辑"
         transition:panelTransition
       >
+        {#if selection.operation}
+          <SelectionBar {selection} {busy} />
+        {/if}
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
             {draft.id ? draft.name : "新建 Mod 组"}
           </h2>
-          <button aria-label="退出详细编辑" onclick={closePanel}>退出 ×</button>
+          <ActionIcon action="close" label="退出详细编辑" onclick={closePanel} />
         </header>
         <div class="detail-content">
           {@render notices()}
-          {#if groupSaveMessage}
-            <div
-              class="banner motion-appear"
-              class:error={groupSaveMessage.failed}
-              role={groupSaveMessage.failed ? "alert" : "status"}
-            >
-              {groupSaveMessage.text}
-              <button onclick={() => (groupSaveMessage = null)} aria-label="关闭提示">×</button>
-            </div>
-          {/if}
           <GroupDetails
+            {selection}
             editor={groupEditor}
             model={libraryBrowser}
             tags={data.tags}
@@ -1290,23 +1284,25 @@
           if (panel === "instance") instanceListReady = true;
         }}
       >
+        {#if selection.operation}
+          <SelectionBar {selection} busy={busy || filesLoading || !!filesError} />
+        {/if}
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
             {form.id ? form.name : "添加游戏实例"}
           </h2>
-          {#if form.id}<button
-              disabled={busy || filesLoading}
-              onclick={() => loadInstance(instanceId, true)}>刷新模组</button
-            >{/if}<button aria-label="退出详细编辑" onclick={closePanel}
-            >退出 ×</button
-          >
+          {#if form.id}
+            <ActionIcon action="refresh" label="刷新模组" disabled={busy || filesLoading}
+              onclick={() => loadInstance(instanceId, true)} />
+          {/if}
+          <ActionIcon action="close" label="退出详细编辑" onclick={closePanel} />
         </header>
         <div class="detail-content">
           {@render notices()}
           <InstanceDetails
             bind:form
             bind:importMods
-            bind:selectedPaths
+            {selection}
             {currentInstance}
             {browser}
             listReady={instanceListReady}
@@ -1334,21 +1330,23 @@
               },
               importExternal: () => openDialog("instanceImport"),
               fileAction: instanceAction,
-              createGroup: () => {
+              createGroup: paths => {
+                pendingPaths = paths;
                 groupName = currentInstance?.name || "实例组";
                 groupEnvironment = clone(currentInstance!.environment);
                 openDialog("instanceGroup");
               },
-              copy: () => {
+              copy: paths => {
+                pendingPaths = paths;
                 targetInstance =
                   data.instances.find((i) => i.id !== instanceId)?.id || "";
                 openDialog("copyInstance");
               },
-              enrich: () =>
+              enrich: paths =>
                 startOnline({
                   kind: "enrich",
                   instanceId,
-                  files: selectedPaths,
+                  files: paths,
                   refresh: true,
                 }),
               editConfig: openConfig,
@@ -1394,12 +1392,6 @@
     <div class="banner error motion-appear" role="alert">
       {error}
       <button onclick={() => (error = "")} aria-label="关闭错误">×</button>
-    </div>
-  {/if}
-  {#if message}
-    <div class="banner motion-appear" role="status">
-      {message}
-      <button onclick={() => (message = "")} aria-label="关闭提示">×</button>
     </div>
   {/if}
   {#if residuals.length}
@@ -1636,7 +1628,7 @@
     >
   {:else if dialog === "copyInstance"}
     <p>
-      将选中的 {selectedPaths.length} 个模组复制到目标实例，保留当前实例文件。
+      将选中的 {pendingPaths.length} 个模组复制到目标实例，保留当前实例文件。
     </p>
     <Dropdown
       label="目标实例"
@@ -1653,7 +1645,7 @@
           kind: "copy",
           sourceId: instanceId,
           targetId: targetInstance,
-          paths: selectedPaths,
+          paths: pendingPaths,
         })}>下一步</button
     >
   {:else if dialog === "copyGroup" || dialog === "instanceGroup"}
@@ -1673,7 +1665,7 @@
         !["fabric", "forge", "neoForge"].includes(groupEnvironment.loader) ||
         !groupEnvironment.minecraftVersion?.trim()}
       onclick={() =>
-        dialog === "copyGroup" ? createCopiedGroup() : instanceAction("group")}
+        dialog === "copyGroup" ? createCopiedGroup() : instanceAction("group", pendingPaths)}
       >创建组</button
     >
   {:else}
@@ -1762,7 +1754,7 @@
   >
   {#if memberError}<p class="banner error" role="alert">{memberError}</p>{/if}
   <div class="member-files">
-    {#each memberMatches.slice(memberPage * 50, memberPage * 50 + 50) as f}
+    {#each memberFiles as f}
       <label class="file-row check"
         ><input
           type="checkbox"
@@ -1777,10 +1769,9 @@
       </p>{/if}
   </div>
   <div class="pagination">
-    <span>已选 {memberIds.length} 个文件</span><button
-      onclick={() => (memberIds = [])}>清空选择</button
-    >
-
+    <span>已选 {memberIds.length} 个文件</span>
+    <SelectionMenu page={memberFiles.map(f => f.id)} ids={memberIds}
+      onchange={ids => { memberIds = ids; memberError = ""; }} />
     <span class="spacer"></span>
     <button disabled={!memberPage} onclick={() => memberPage--}>上一页</button
     ><span
@@ -2002,6 +1993,7 @@
 
 <OnlinePanel
   bind:open={onlineOpen}
+  showWindowTitle={section !== "instances"}
   request={onlineRequest}
   onchanged={onlineChanged}
 />

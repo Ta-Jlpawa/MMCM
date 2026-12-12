@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tooltip } from "../components/tooltip";
   import Dropdown from "../components/Dropdown.svelte";
   import { groupLoaders } from "./selectOptions";
   import { onMount } from "svelte";
@@ -218,6 +219,10 @@
         overwrite: output.exists,
       });
   }
+  const choosingContents = $derived(mode !== "import" && !!session.plan && !session.running && !session.view);
+  const exportReady = $derived(
+    version.trim() && mc && ["fabric", "forge", "neoForge"].includes(loader) && loaderVersion.trim(),
+  );
   const canStart = $derived(
     !!session.plan &&
       !session.plan.blockers.length &&
@@ -226,15 +231,11 @@
       title.trim() &&
       (mode === "import"
         ? root && directoryId.trim()
-        : output &&
-          version.trim() &&
-          mc &&
-          ["fabric", "forge", "neoForge"].includes(loader) &&
-          loaderVersion.trim()),
+        : output && exportReady),
   );
 </script>
 
-<section class="pack-page">
+<section class="pack-page" class:export-layout={choosingContents}>
   <div class="pack-modes" aria-label="整合包操作">
     {#each [["import", "导入整合包"], ["instance", "从实例导出"], ["group", "从 Mod 组导出"]] as [key, label]}
       <button
@@ -268,48 +269,47 @@
         {/if}
       </section>
     {:else}
-      <Dropdown
-        label={mode === "group" ? "已保存的 Mod 组" : "来源实例"}
-        bind:value={source}
-        disabled={locked}
-        searchable
-        placeholder="请选择来源"
-        onchange={inspectSource}
-        options={[
-          { value: "", label: "请选择来源" },
-          ...(mode === "group"
-            ? catalog.groups.map((g) => ({ value: g.id, label: g.name }))
-            : catalog.instances.map((i) => ({
-                value: i.id,
-                label: catalog.instances.some(
-                  (other) => other.id !== i.id && other.name === i.name,
-                )
-                  ? `${i.name} (${i.directory})`
-                  : i.name,
-                description: i.directory,
-              }))),
-        ]}
-      />
+      <div class="export-origin" class:compact={choosingContents}>
+        <Dropdown
+          label={mode === "group" ? "已保存的 Mod 组" : "来源实例"}
+          inline={choosingContents}
+          bind:value={source}
+          disabled={locked}
+          searchable
+          placeholder="请选择来源"
+          onchange={inspectSource}
+          options={[
+            { value: "", label: "请选择来源" },
+            ...(mode === "group"
+              ? catalog.groups.map((g) => ({ value: g.id, label: g.name }))
+              : catalog.instances.map((i) => ({
+                  value: i.id,
+                  label: catalog.instances.some(
+                    (other) => other.id !== i.id && other.name === i.name,
+                  )
+                    ? `${i.name} (${i.directory})`
+                    : i.name,
+                  description: i.directory,
+                }))),
+          ]}
+        />
+        {#if session.plan?.sourceDirectory}
+          <span class="path" use:tooltip={session.plan.sourceDirectory}>
+            {session.plan.sharedDirectory ? "共用数据目录" : "来源"} · {session.plan.sourceDirectory}
+          </span>
+        {/if}
+      </div>
     {/if}
     {#if session.inspecting}<p class="muted" role="status">正在检查来源…</p>{/if}
     {#if session.error && !problem && !importQuestion}
       <p class="banner error" role="alert">{session.error}</p>
     {/if}
     {#if session.plan}
-      {#if mode !== "import" && session.plan.sourceDirectory}<p class="path">
-          {session.plan.sharedDirectory ? "共用数据目录" : "来源"} · {session
-            .plan.sourceDirectory}
-        </p>{/if}
       {#if !session.running && !session.view}
-        <div class="pack-fields" class:import-fields={mode === "import"}>
-          {#if mode === "import"}<h2 class="wide">安装位置</h2>{/if}
-          <label
-            >{mode === "import" ? "实例名称" : "整合包名称"}<input
-              bind:value={title}
-              maxlength="256"
-            /></label
-          >
-          {#if mode === "import"}
+        {#if mode === "import"}
+          <div class="pack-fields import-fields">
+            <h2 class="wide">安装位置</h2>
+            <label>实例名称<input bind:value={title} maxlength="256" /></label>
             <label
               >实例目录 ID<input
                 bind:value={directoryId}
@@ -334,50 +334,58 @@
             {#if selectedRoot && directoryId.trim()}
               <p class="destination wide"><span>目标目录</span><span class="mono">{selectedRoot.directory.replace(/[\\/]$/, "")}\versions\{directoryId.trim()}</span></p>
             {/if}
-          {:else}
-            <label>包版本<input bind:value={version} /></label>
-            <Dropdown
-              label="导出格式"
-              bind:value={format}
-              onchange={() => (output = null)}
-              options={[
-                { value: "modrinth", label: "Modrinth (.mrpack)" },
-                { value: "curseforge", label: "CurseForge (.zip)" },
-              ]}
-            />
-            <Dropdown
-              label="模组文件"
-              bind:value={modMode}
-              options={[
-                {
-                  value: "preferReferences",
-                  label: "优先下载信息，其余嵌入原文件",
-                },
-                { value: "embedded", label: "全部原文件" },
-                { value: "references", label: "仅下载信息" },
-              ]}
-            />
-            {#if session.plan.environment.minecraft}<label
-                >MC 版本<input readonly value={mc} /></label
-              >{:else}<MinecraftVersionSelect bind:value={mc} />{/if}
-            <Dropdown
-              label="加载器"
-              bind:value={loader}
-              disabled={session.plan.environment.loader !== "unknown"}
-              options={groupLoaders}
-            />
-            <label
-              >加载器精确版本<input
-                bind:value={loaderVersion}
-                readonly={!!session.plan.environment.loaderVersion}
-                placeholder="填写本次导出的版本"
-              /></label
-            >
-            <label>作者<input bind:value={author} /></label><label class="wide"
-              >说明<input bind:value={summary} /></label
-            >
-          {/if}
-        </div>
+          </div>
+        {:else}
+          <details class="export-settings">
+            <summary>导出设置<span class:warning={!exportReady || !title.trim()}>
+              {exportReady && title.trim() ? (format === "modrinth" ? "Modrinth" : "CurseForge") + " · " + mc + " · " + loaderNames[loader] + " " + loaderVersion : "请补全导出信息"}
+            </span></summary>
+            <div class="pack-fields">
+              <label>整合包名称<input bind:value={title} maxlength="256" /></label>
+              <label>包版本<input bind:value={version} /></label>
+              <Dropdown
+                label="导出格式"
+                bind:value={format}
+                onchange={() => (output = null)}
+                options={[
+                  { value: "modrinth", label: "Modrinth (.mrpack)" },
+                  { value: "curseforge", label: "CurseForge (.zip)" },
+                ]}
+              />
+              <Dropdown
+                label="模组文件"
+                bind:value={modMode}
+                options={[
+                  {
+                    value: "preferReferences",
+                    label: "优先下载信息，其余嵌入原文件",
+                  },
+                  { value: "embedded", label: "全部原文件" },
+                  { value: "references", label: "仅下载信息" },
+                ]}
+              />
+              {#if session.plan.environment.minecraft}<label
+                  >MC 版本<input readonly value={mc} /></label
+                >{:else}<MinecraftVersionSelect bind:value={mc} />{/if}
+              <Dropdown
+                label="加载器"
+                bind:value={loader}
+                disabled={session.plan.environment.loader !== "unknown"}
+                options={groupLoaders}
+              />
+              <label
+                >加载器精确版本<input
+                  bind:value={loaderVersion}
+                  readonly={!!session.plan.environment.loaderVersion}
+                  placeholder="填写本次导出的版本"
+                /></label
+              >
+              <label>作者<input bind:value={author} /></label><label class="wide"
+                >说明<input bind:value={summary} /></label
+              >
+            </div>
+          </details>
+        {/if}
         {#if session.plan.blockers.length}
           <div class="banner error" role="alert">
             {#each session.plan.blockers as blocker}<p>{blocker}</p>{/each}
@@ -397,54 +405,53 @@
                     session.browse(
                       session.parent.split("/").slice(0, -1).join("/"),
                     )}>上一级</button
-                >{/if}<span class="path">{session.parent || "根目录"}</span>
+                >{/if}<span class="path" use:tooltip={session.parent}>{session.parent || "根目录"}</span>
+              {#if session.page.total > 40}<div class="toolbar tree-pages">
+                  <button
+                    disabled={session.offset === 0}
+                    onclick={() =>
+                      session.browse(session.parent, session.offset - 40)}
+                    >上一页</button
+                  ><span
+                    >{session.offset + 1}–{Math.min(
+                      session.offset + 40,
+                      session.page.total,
+                    )} / {session.page.total}</span
+                  ><button
+                    disabled={session.offset + 40 >= session.page.total}
+                    onclick={() =>
+                      session.browse(session.parent, session.offset + 40)}
+                    >下一页</button
+                  >
+                </div>{/if}
             </header>
-            {#each session.page.entries as entry (entry.id)}
-              <div class="file-row">
-                <label
-                  ><input
-                    type="checkbox"
-                    disabled={entry.required || session.inherited(entry.id)}
-                    checked={entry.required ||
-                      session.selected.includes(entry.id) ||
-                      session.inherited(entry.id)}
-                    onchange={() => session.toggle(entry.id)}
-                  /> <span>{entry.path}</span></label
-                >
-                {#if entry.directory}<button
-                    onclick={() => session.browse(entry.id)}>展开</button
-                  >{:else}<small
-                    >{entry.required
-                      ? "必需"
-                      : !entry.enabled
-                        ? "禁用"
-                        : bytes(entry.bytes)}</small
-                  >{/if}
+            {#key session.parent + ":" + session.offset}
+              <div class="export-list">
+                {#each session.page.entries as entry (entry.id)}
+                  <div class="file-row">
+                    <label
+                      ><input
+                        type="checkbox"
+                        disabled={entry.required || session.inherited(entry.id)}
+                        checked={entry.required ||
+                          session.selected.includes(entry.id) ||
+                          session.inherited(entry.id)}
+                        onchange={() => session.toggle(entry.id)}
+                      /> <span>{entry.path}</span></label
+                    >
+                    {#if entry.directory}<button
+                        onclick={() => session.browse(entry.id)}>展开</button
+                      >{:else}<small
+                        >{entry.required
+                          ? "必需"
+                          : !entry.enabled
+                            ? "禁用"
+                            : bytes(entry.bytes)}</small
+                      >{/if}
+                  </div>
+                {:else}<p class="muted">此处没有文件。</p>{/each}
               </div>
-            {:else}<p class="muted">此处没有文件。</p>{/each}
-            {#if session.page.total > 40}<div class="toolbar">
-                <button
-                  disabled={session.offset === 0}
-                  onclick={() =>
-                    session.browse(session.parent, session.offset - 40)}
-                  >上一页</button
-                ><span
-                  >{session.offset + 1}–{Math.min(
-                    session.offset + 40,
-                    session.page.total,
-                  )} / {session.page.total}</span
-                ><button
-                  disabled={session.offset + 40 >= session.page.total}
-                  onclick={() =>
-                    session.browse(session.parent, session.offset + 40)}
-                  >下一页</button
-                >
-              </div>{/if}
-          </div>
-          <div class="toolbar">
-            <button onclick={pickOutput} disabled={choosing}
-              >选择输出文件…</button
-            ><span class="path">{output?.path ?? ""}</span>
+            {/key}
           </div>
         {/if}
       {/if}
@@ -540,6 +547,12 @@
   </div>
   {#if session.plan && !session.running && !session.view}
     <footer class="pack-actions">
+      {#if mode !== "import"}
+        <div class="output-file">
+          <button onclick={pickOutput} disabled={choosing}>选择输出文件…</button>
+          {#if output}<span class="path" use:tooltip={output.path}>{output.path}</span>{/if}
+        </div>
+      {/if}
       <p class="muted">{mode === "import" ? "将导入" : "已选"} <strong>{session.estimateValue.files}</strong> 个文件 · 已知大小 {bytes(session.estimateValue.bytes)}</p>
       <button class="primary" disabled={!canStart} onclick={execute}>
         {mode === "import" ? "确认导入" : "检查导出内容"}
@@ -660,7 +673,7 @@
     align-items: center;
     gap: 12px;
     border: 1px solid var(--accent-line);
-    border-radius: 12px;
+    border-radius: var(--radius-panel);
     padding: 14px 16px;
     background: linear-gradient(115deg, var(--accent-subtle), var(--surface) 72%);
   }
@@ -710,7 +723,7 @@
     min-width: 0;
     padding: 8px 10px;
     background: var(--soft);
-    border-radius: 8px;
+    border-radius: var(--radius-control);
     overflow-wrap: anywhere;
   }
   .destination span:first-child,
@@ -732,25 +745,99 @@
   .pack-result,
   .import-fields {
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: var(--radius-panel);
     background: var(--surface);
     padding: 12px 16px;
   }
+  .export-origin { min-width: 0; }
+  .export-origin.compact {
+    display: grid;
+    grid-template-columns: minmax(0, min(50%, 400px)) minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+  }
+  .export-origin.compact :global(.dropdown-trigger) { flex: 1; }
+  .export-origin.compact:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+  .export-origin .path, .pack-tree header .path {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .export-layout {
+    width: 100%;
+    min-width: 0;
+  }
+  .export-layout .pack-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 10px;
+  }
+  .export-layout .pack-body > :global(*) {
+    flex-shrink: 0;
+  }
+  .export-settings {
+    border-block: 1px solid var(--line);
+    padding: 9px 0;
+  }
+  .export-settings summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .export-settings summary span {
+    margin-left: 12px;
+    font-weight: 400;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .export-settings summary .warning { color: var(--warn); }
+  .export-settings .pack-fields { padding: 12px 0 4px; }
   .pack-tree {
-    overflow: auto;
-    max-height: 290px;
+    display: flex;
+    flex-direction: column;
+    min-height: 175px;
+    flex: 1 0 175px;
+    padding: 0;
+    overflow: hidden;
   }
   .pack-tree header {
-    padding-bottom: 0.4rem;
+    flex: none;
+    padding: 8px 12px;
+    background: var(--soft);
+    border-bottom: 1px solid var(--line);
   }
+  .pack-tree header .path { flex: 1; }
+  .tree-pages { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .export-list {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .output-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+  .output-file button, .file-row button, .file-row small { flex: none; }
+  .output-file .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pack-actions p { margin: 0; }
   .file-row {
     display: flex;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    min-height: 34px;
-    border-top: 1px solid var(--line);
+    min-height: 37px;
+    padding: 5px 12px;
+    font-size: 13px;
   }
   .file-row label {
     display: flex;
@@ -847,7 +934,7 @@
     gap: 10px;
     background: var(--soft);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-control);
     padding: 8px 10px;
     color: var(--ink);
     font-size: 14px;

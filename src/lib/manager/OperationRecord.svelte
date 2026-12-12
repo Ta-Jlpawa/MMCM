@@ -81,4 +81,4 @@
     {/if}
   {:else if !loading && !error}<p class="empty">此实例暂无成功操作记录</p>{/if}
 </Modal>
-{#snippet recordBar()}<TitleBar section="操作记录" />{/snippet}
+{#snippet recordBar()}<TitleBar />{/snippet}

@@ -10,7 +10,7 @@
   overflow-y: auto;
   border: 1px solid
     color-mix(in srgb, var(--accent) 35%, var(--ink, var(--text, #263f33)));
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--ink, var(--text, #263f33));
   color: var(--surface);
   box-shadow: 0 6px 24px #0003;

@@ -13,10 +13,18 @@ export function dismissToast(id: number) {
 }
 export function notify(text: string, tone: ToastTone = "success") {
   const id = ++serial;
-  toasts.update((items) => [...items, { id, text, tone }]);
+  toasts.update(items => {
+    const next = items.filter(item => item.text !== text || item.tone !== tone).slice(-2);
+    for (const item of items) {
+      if (next.includes(item)) continue;
+      clearTimeout(timers.get(item.id));
+      timers.delete(item.id);
+    }
+    return [...next, { id, text, tone }];
+  });
   timers.set(
     id,
-    setTimeout(() => dismissToast(id), 5000),
+    setTimeout(() => dismissToast(id), text.length > 80 || text.includes("\n") ? 15000 : 5000),
   );
   return id;
 }

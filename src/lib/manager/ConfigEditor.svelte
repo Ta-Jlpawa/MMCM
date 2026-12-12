@@ -3,7 +3,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen } from "@tauri-apps/api/event";
   import ConfigForm from "./ConfigForm.svelte";
-  import { editorCommand, textareaEdit, type Listing, type Candidate, type DocumentText, type Form, type DiffLine } from "./configEditing";
+  import { compareNames } from "./modInformation";
+  import { editorCommand, indentText, textareaEdit, type Listing, type Candidate, type DocumentText, type Form, type DiffLine } from "./configEditing";
   import Modal from "../components/Modal.svelte";
   import Dropdown from "../components/Dropdown.svelte";
   import { tooltip } from "../components/tooltip";
@@ -19,14 +20,22 @@
   let listing = $state<Listing | null>(null), selected = $state<Candidate | null>(null), doc = $state<DocumentText | null>(null);
   let model = $state<Form | null>(null), mode = $state<"visual" | "text" | "diff">("visual"), formSource = $state("");
   let draft = $state(""), error = $state(""), invalid = $state(""), syntax = $state(""), busy = $state(true), pending = $state(false);
-  let search = $state(""), browse = $state(false), limit = $state(80), diffLimit = $state(120);
+  let search = $state(""), limit = $state(80), diffLimit = $state(120);
+  let allFiles = $state.raw<Candidate[] | null>(null);
+  const browse = $derived(allFiles !== null);
   let lines = $state<DiffLine[]>([]), diffCount = $state(0), comparing = $state(false);
   let disk = $state<DocumentText | null>(null), conflict = $state(false);
   let next = $state<null | (() => void | Promise<void>)>(null), alive = true, rev = $state(0), closing = false;
   const session = () => listing!.session;
   const dirty = $derived(!!doc && (draft !== doc.text || !!invalid));
   const bom = $derived(doc?.text.startsWith("\uFEFF") ? "\uFEFF" : "");
-  const candidates = $derived(listing?.files.filter(f => (browse || f.matched || f.linked) && f.path.toLowerCase().includes(search.toLowerCase())) ?? []);
+  const isAssociated = (entry: Candidate) => entry.matched || entry.linked;
+  const filename = (entry: Candidate) => entry.path.slice(entry.path.lastIndexOf("/") + 1);
+  const candidates = $derived.by(() => {
+    const files = allFiles ?? listing?.files.filter(isAssociated) ?? [];
+    const query = search.toLowerCase();
+    return query ? files.filter(entry => entry.path.toLowerCase().includes(query)) : files;
+  });
   const message = (e: unknown) => e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String(e.message) : String(e);
   const args = () => ({ session: session(), document: selected!.id });
   async function inspect(text: string) { return editorCommand<Form>("preview", { ...args(), text }); }
@@ -57,14 +66,18 @@
       }
   }
   function setBrowse(enabled: boolean) {
-    browse = enabled;
     limit = 80;
-    if (enabled && listing) {
-      listing.files = [...listing.files].sort((a,b) => Number(b.linked)-Number(a.linked) || a.path.localeCompare(b.path));
-    }
+    // 只在进入全部配置时排序，右键操作后保留当前行的位置。
+    allFiles = enabled && listing
+      ? [...listing.files].sort((a, b) => {
+          const pinned = Number(isAssociated(b)) - Number(isAssociated(a));
+          if (pinned || isAssociated(a)) return pinned;
+          return compareNames(filename(a), filename(b)) || compareNames(a.path, b.path);
+        })
+      : null;
   }
   async function toggleLinked(file: Candidate) {
-      if (!browse || busy || closing || pending) return;
+      if (!browse || file.matched || busy || closing || pending) return;
       busy = true;
       try {
           await editorCommand("associate", { session: session(), document: file.id, linked: !file.linked });
@@ -240,11 +253,11 @@
       modId = id;
       listing = null; selected = null; doc = null; model = null;
       draft = ""; invalid = ""; error = ""; syntax = ""; search = "";
-      browse = false; conflict = false; disk = null; limit = 80;
+      allFiles = null; conflict = false; disk = null; limit = 80;
       const data = await editorCommand<Listing>("begin",{instance,modId:id,fileHash:file.sha256});
       if (!alive) { await editorCommand("close",{session:data.session}); return; }
       listing = data;
-      const found = data.files.filter(f=>f.matched || f.linked);
+      const found = listing.files.filter(isAssociated);
       if (found.length === 1) await loadFile(found[0]);
     } catch(e) { error = message(e); }
     finally { busy = false; }
@@ -288,13 +301,13 @@
       </div>
       <div class="file-list">
         {#each candidates.slice(0,limit) as entry (entry.id)}
-          <button class="file-entry" class:current={selected?.id===entry.id} class:linked={entry.linked}
-            aria-current={selected?.id===entry.id?"true":undefined} aria-label={entry.path+(entry.linked?"，已关联":"")}
+          <button class="file-entry" class:current={selected?.id===entry.id} class:linked={browse && isAssociated(entry)}
+            aria-current={selected?.id===entry.id?"true":undefined} aria-label={entry.path+(entry.matched?"，自动关联":entry.linked?"，已关联":"")}
             use:tooltip={entry.path} data-tooltip-area disabled={busy}
             onclick={()=>{if(selected?.id!==entry.id)guard(()=>loadFile(entry));}}
             oncontextmenu={e=>{e.preventDefault();void toggleLinked(entry);}}
             onkeydown={e=>{if(e.key==="ContextMenu"||(e.shiftKey&&e.key==="F10")){e.preventDefault();void toggleLinked(entry);}}}>
-            {entry.path.split("/").at(-1)}
+            {filename(entry)}
           </button>
         {/each}
         {#if candidates.length>limit}<button onclick={()=>limit+=80}>显示更多文件</button>{/if}
@@ -336,7 +349,10 @@
           <fieldset disabled={busy}>{#key rev}<ConfigForm source={formSource} {model} format={doc.format} onedit={(text,issue)=>{invalid=issue;if(text!==null)draft=text;}}/>{/key}</fieldset>
         {:else}
           {#if syntax}<p class="notice">{syntax}</p>{/if}
-          <textarea class="source" aria-label="配置原文" spellcheck="false" disabled={busy} value={draft.slice(bom.length).replace(/\r\n?/g,"\n")} oninput={(e)=>draft=bom+textareaEdit(draft.slice(bom.length),e.currentTarget.value)}></textarea>
+          <textarea class="source" aria-label="配置原文" spellcheck="false" disabled={busy}
+            value={draft.slice(bom.length).replace(/\r\n?/g,"\n")}
+            onkeydown={indentText}
+            oninput={(e)=>draft=bom+textareaEdit(draft.slice(bom.length),e.currentTarget.value)}></textarea>
         {/if}
       {:else}<p class="empty">{busy?"正在读取配置…":"请选择配置文件"}</p>{/if}
     </article>

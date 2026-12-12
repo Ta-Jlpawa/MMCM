@@ -272,7 +272,7 @@
     {/if}
   </div>
 </Modal>
-{#snippet windowBar()}<TitleBar section="迁移设置与数据" />{/snippet}
+{#snippet windowBar()}<TitleBar />{/snippet}
 
 <style>
   .migration-body,
@@ -309,7 +309,7 @@
   }
   .migration-categories {
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--radius-control);
   }
   .migration-categories > details,
   .migration-single {

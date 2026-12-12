@@ -1,15 +1,34 @@
 <script lang="ts">
   import { rearrange, reveal } from "./motion";
   import { toasts, dismissToast } from "./toasts";
+
+  // 模态窗口会隔离外部交互，短提示随当前窗口挂载。
+  function attach(stack: HTMLElement) {
+    const parent = stack.parentElement!;
+    function sync(event?: Event) {
+      if (event && !(event.target instanceof HTMLDialogElement)) return;
+      const host = document.querySelector("dialog:modal:focus-within") ||
+        document.querySelector("dialog:modal") || parent;
+      if (stack.parentElement !== host) host.append(stack);
+    }
+    sync();
+    document.addEventListener("toggle", sync, true);
+    return {
+      destroy() {
+        document.removeEventListener("toggle", sync, true);
+        stack.remove();
+      },
+    };
+  }
 </script>
 
-<div class="toast-stack" aria-live="polite" aria-atomic="false">
+<div use:attach class="toast-stack" aria-live="polite" aria-atomic="false">
   {#each $toasts as toast (toast.id)}
     <div
       class="toast"
       data-tone={toast.tone}
       role="status"
-      transition:reveal
+      transition:reveal={{ y: 16 }}
       animate:rearrange
     >
       <span>{toast.text}</span>
@@ -27,41 +46,51 @@
     left: 50%;
     transform: translateX(-50%);
     z-index: 10000;
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 8px;
-    width: min(540px, calc(100vw - 32px));
+    width: min(520px, calc(100vw - 32px));
     pointer-events: none;
   }
   .toast {
-    --tone: var(--accent);
+    --tone: var(--action-positive);
     pointer-events: auto;
     display: flex;
     align-items: center;
     gap: 16px;
-    padding: 10px 12px 10px 18px;
-    border: 1px solid var(--tone);
-    border-left-width: 4px;
-    border-radius: 12px;
+    max-width: 100%;
+    padding: 7px 8px 7px 15px;
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--tone);
+    border-radius: var(--radius-panel);
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 8px 32px #0002;
+    box-shadow: var(--shadow);
   }
   .toast[data-tone="info"] {
-    --tone: #5085bc;
+    --tone: var(--accent);
   }
   .toast[data-tone="warning"] {
-    --tone: #a66c1c;
+    --tone: var(--warn);
   }
   .toast[data-tone="error"] {
-    --tone: #c04f4f;
+    --tone: var(--danger);
   }
   .toast span {
     flex: 1;
     overflow-wrap: anywhere;
+    white-space: pre-line;
+    max-height: 20vh;
+    overflow: auto;
+    scrollbar-width: thin;
   }
   .toast button {
-    min-width: 36px;
-    min-height: 36px;
+    border: 0;
+    color: var(--muted);
+    font-size: 18px;
+    width: 28px;
+    height: 28px;
     padding: 2px;
   }
 </style>

@@ -10,13 +10,11 @@ export const emptyGroup = (): ModGroup => ({
 });
 export class GroupEditor {
   draft = $state<ModGroup>(emptyGroup());
-  selected = $state<string[]>([]);
   sort = $state("name");
   open(group?: ModGroup) {
     this.draft = group
       ? JSON.parse(JSON.stringify(group))
       : { ...emptyGroup(), name: "新 Mod 组" };
-    this.selected = [];
   }
   reconcile(groups: ModGroup[], saved = false) {
     if (!this.draft.id) return true;

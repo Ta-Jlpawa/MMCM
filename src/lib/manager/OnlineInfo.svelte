@@ -27,7 +27,7 @@
     margin-block: 12px;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-panel);
     overflow-wrap: anywhere;
   }
   .online-info p {

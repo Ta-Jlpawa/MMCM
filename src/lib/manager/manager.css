@@ -1,5 +1,9 @@
 :root {
   --titlebar-height: 40px;
+  --radius-small: 4px;
+  --radius-control: 5px;
+  --radius-panel: 8px;
+  --radius-dialog: 10px;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: var(--ink);
   color-scheme: light;
@@ -82,7 +86,7 @@ textarea {
 button {
   cursor: pointer;
   border: 1px solid var(--control-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   padding: 7px 12px;
@@ -125,12 +129,13 @@ textarea {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--control-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 7px 9px;
   min-width: 0;
   max-width: 100%;
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+.file-row input[type="radio"] {
   width: 17px;
   height: 17px;
   accent-color: var(--accent);
@@ -310,7 +315,7 @@ main {
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
 }
 .short {
   width: 115px;
@@ -342,7 +347,7 @@ main {
 .editor-panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   overflow: auto;
   min-width: 0;
 }
@@ -415,7 +420,7 @@ main {
   align-items: center;
   padding: 3px 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
@@ -473,7 +478,7 @@ button.tag-more {
   overflow: auto;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow);
@@ -536,11 +541,19 @@ button.tag-more {
 }
 .badge {
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   white-space: nowrap;
   padding: 3px 6px;
 }
+.identity-title {
+  display: flex;
+  align-items: center;
+  background: var(--soft);
+}
+.identity-title input { margin-left: 14px; }
 .identity-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
@@ -557,7 +570,7 @@ button.tag-more {
   padding: 17px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -626,7 +639,7 @@ dd {
 .banner {
   position: relative;
   border: 1px solid var(--accent-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--accent-subtle);
   padding: 12px 38px 12px 14px;
   font-size: 13px;
@@ -737,7 +750,7 @@ dd {
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .settings-card h2 {
@@ -779,7 +792,7 @@ dd {
   gap: 7px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   color: var(--ink);
   cursor: pointer;
   transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
@@ -814,7 +827,7 @@ dd {
   height: 35px;
   overflow: hidden;
   border: 1px solid var(--control-line);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
   background: linear-gradient(90deg, var(--preview-nav) 24%, var(--preview-canvas) 24%);
 }
 .theme-preview[data-preview="dark"] {
@@ -846,7 +859,7 @@ dd {
 }
 .dialog-surface {
   border: 1px solid var(--line);
-  border-radius: 15px;
+  border-radius: var(--radius-dialog);
   background: var(--surface);
   box-shadow: var(--shadow);
 }
@@ -904,6 +917,18 @@ textarea {
   clip-path: inset(0 0% 0 0);
   transition: clip-path var(--motion-panel) var(--motion-panel-ease);
 }
+/* 选择工具栏占用标题区，保留原控件和筛选状态，避免浮窗盖住列表。 */
+.selecting .page-header,
+.selecting .detail-heading,
+.selecting .instance-information,
+.selecting .instance-actions,
+.selecting .editor-panel > .toolbar,
+.selecting .library-actions > button {
+  display: none;
+}
+.selecting .overview { padding-top: 0; }
+.selecting .detail-content { margin-top: 10px; }
+.selecting .file-row:has(> input:checked) { background: var(--accent-subtle); }
 .overview[inert] {
   clip-path: inset(0 100% 0 0);
 }
@@ -941,7 +966,7 @@ textarea {
   width: min(310px, calc(100vw - 40px));
   padding: 12px 14px;
   border-color: var(--accent-line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--shadow);
   text-align: left;
 }
@@ -975,7 +1000,7 @@ textarea {
   min-height: 120px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 .dialog-body:has(.member-files) {
   height: min(600px, calc(100dvh - 145px));
@@ -1064,7 +1089,7 @@ textarea {
   gap: 9px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 .operation-option:has(input:checked) { border-color: var(--accent-line); background: var(--accent-subtle); }
@@ -1180,7 +1205,7 @@ textarea {
   min-height: 0;
   overflow: visible;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface);
 }
 .detail-content .instance-files {
@@ -1190,7 +1215,7 @@ textarea {
 }
 .instance-information {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   padding: 14px;
 }
@@ -1353,7 +1378,7 @@ textarea {
   padding: 9px 12px;
   background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 .setting-label {
   display: flex;
@@ -1496,7 +1521,7 @@ html:has(dialog[open] .modal-window-bar) .manager-shell > .titlebar {
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   overflow: hidden;
   background: var(--soft);
   color: var(--accent);
@@ -1558,7 +1583,7 @@ html:has(dialog[open] .modal-window-bar) .manager-shell > .titlebar {
   height: 28px;
   min-height: 28px;
   padding: 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-small);
   color: var(--muted);
 }
 .reset-setting svg {
@@ -1604,7 +1629,7 @@ html:has(dialog[open] .modal-window-bar) .manager-shell > .titlebar {
 }
 .root-management-list {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   max-height: 220px;
   overflow: auto;
   flex-shrink: 0;
@@ -1646,7 +1671,7 @@ html:has(dialog[open] .modal-window-bar) .manager-shell > .titlebar {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 8%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 12px;
 }
 .dialog-body:has(.excluded-instances) > * {

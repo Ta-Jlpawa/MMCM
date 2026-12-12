@@ -88,6 +88,7 @@ pub enum Response {
 struct Session {
     id: String,
     instance: String,
+    mod_id: String,
     root: GameDirectory,
     prefix: String,
     documents: BTreeMap<String, PathBuf>,
@@ -159,16 +160,11 @@ impl ConfigEditor {
             options.push(Candidate {
                 id,
                 matched,
-                linked: linked.contains(&name),
+                linked: !matched && linked.contains(&name),
                 path: name,
             });
         }
-        options.sort_by(|a, b| {
-            b.linked
-                .cmp(&a.linked)
-                .then(b.matched.cmp(&a.matched))
-                .then(a.path.cmp(&b.path))
-        });
+        options.sort_by(|a, b| a.path.cmp(&b.path));
         let id = uuid::Uuid::new_v4().to_string();
         let response = Response::Listing {
             session: id.clone(),
@@ -182,6 +178,7 @@ impl ConfigEditor {
         *active = Some(Session {
             id,
             instance,
+            mod_id,
             root,
             prefix,
             documents,
@@ -241,6 +238,12 @@ impl ConfigEditor {
         }
         let resolved = root.resolve(path)?;
         if let Request::Associate { linked, .. } = request {
+            if matches_mod(path, &state.mod_id) {
+                return Err(CommandError::new(
+                    "automaticAssociation",
+                    "此文件已由程序自动关联，无法手动更改关联。",
+                ));
+            }
             let name = path.to_string_lossy().replace('\\', "/");
             let key = format!("{}{}", state.prefix, config::fingerprint(name.as_bytes()));
             let db = self.db()?;

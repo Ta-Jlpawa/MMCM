@@ -131,6 +131,43 @@ export function renderList(source: string, field: Field, rows: ListItem[], forma
     }
     return replaceSpans(raw, edits);
 }
+export function indentation(value: string, start: number, end: number, outdent: boolean) {
+    if (start === end && !outdent) {
+        return { from: start, to: end, text: "\t", start: start + 1, end: end + 1 };
+    }
+    const from = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
+    // 选择终点恰好落在下一行行首时，该行不参与缩进。
+    const last = end > start && value[end - 1] === "\n" ? end - 1 : end;
+    const newline = value.indexOf("\n", last);
+    const to = newline === -1 ? value.length : newline;
+    const block = value.slice(from, to);
+    const firstRemoved = outdent ? block.match(/^(?:\t| {1,4})/)?.[0].length ?? 0 : 0;
+    const text = outdent ? block.replace(/^(?:\t| {1,4})/gm, "") : block.replace(/^/gm, "\t");
+    const newStart = outdent ? Math.max(from, start - firstRemoved) : start + 1;
+    // 反缩进可能删掉选区末端所在的空白，终点最多退到该行行首。
+    const lastLine = from + text.lastIndexOf("\n") + 1;
+    const newEnd = Math.max(newStart, lastLine, end + text.length - block.length);
+    return { from, to, text, start: newStart, end: newEnd };
+}
+
+export function indentText(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
+    if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft } = input;
+    const edit = indentation(input.value, selectionStart, selectionEnd, event.shiftKey);
+    if (edit.text === input.value.slice(edit.from, edit.to)) return;
+    input.setSelectionRange(edit.from, edit.to);
+    // WebView2 的原生插入命令保留撤销记录，并触发与键入相同的 input 事件。
+    if (!document.execCommand(edit.text ? "insertText" : "delete", false, edit.text)) {
+        input.setRangeText(edit.text, edit.from, edit.to);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    input.setSelectionRange(edit.start, edit.end, selectionDirection);
+    input.scrollTop = scrollTop;
+    input.scrollLeft = scrollLeft;
+}
+
 // textarea 使用 LF；将未改动的两端映射回磁盘原文，新增行沿用文档换行。
 export function textareaEdit(old: string, next: string) {
     if (!old.includes("\r"))
@@ -148,7 +185,10 @@ export function textareaEdit(old: string, next: string) {
     } return i; };
     const head = position(a), tail = position(normalized.length - b);
     const newline = old.match(/\r\n|\r|\n/)![0];
-    return old.slice(0, head) + next.slice(a, next.length - b).replace(/\n/g, newline) + old.slice(tail);
+    const changed = next.slice(a, next.length - b);
+    const endings = old.slice(head, tail).match(/\r\n?|\n/g) ?? [];
+    let index = 0;
+    return old.slice(0, head) + changed.replace(/\n/g, () => endings[index++] ?? newline) + old.slice(tail);
 }
 export type DiffLine = {
     op: string;

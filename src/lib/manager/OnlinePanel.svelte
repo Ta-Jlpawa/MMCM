@@ -22,10 +22,12 @@
   } from "../generated/Online";
   let {
     open = $bindable(false),
+    showWindowTitle,
     request,
     onchanged,
   }: {
     open?: boolean;
+    showWindowTitle: boolean;
     request: OnlineRequest | null;
     onchanged: (scope?: ChangeScope) => Promise<void>;
   } = $props();
@@ -195,7 +197,7 @@
 </script>
 
 <Modal bind:open {title}>
-  {#snippet windowTitlebar()}<TitleBar section={title} />{/snippet}
+  {#snippet windowTitlebar()}<TitleBar section={showWindowTitle ? title : undefined} />{/snippet}
   {#if error}<p class="banner error" role="alert">{error}</p>{/if}
   {#if running}
     <p role="status">{session?.phase || "读取已保存的模组信息…"}</p>
@@ -359,7 +361,7 @@
   .compact-list {
     margin: 12px 0;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-panel);
     overflow: hidden;
   }
   .compact-list article {
@@ -391,7 +393,7 @@
   }
   fieldset {
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-panel);
     margin: 14px 0;
     padding: 12px;
   }

@@ -23,6 +23,7 @@
     testId,
     onopen,
     onchange,
+    onaction,
   }: {
     value: T;
     options: readonly DropdownOption<T>[];
@@ -39,6 +40,7 @@
     testId?: string;
     onopen?: () => void;
     onchange?: (value: T) => void;
+    onaction?: (value: T) => void;
   } = $props();
 
   const id = $props.id();
@@ -106,7 +108,7 @@
     popup.dataset.motionSide = upwards ? "above" : "below";
     const room = upwards ? above : below;
     const width = Math.min(
-      Math.max(rect.width, searchable ? (groups.length ? 300 : 240) : 154),
+      Math.max(rect.width, searchable ? (groups.length ? 300 : 240) : onaction ? 192 : 154),
       innerWidth - 20,
     );
     popup.style.width = `${width}px`;
@@ -138,6 +140,11 @@
   }
   function choose(option: DropdownOption<T>) {
     if (option.disabled) return;
+    if (onaction) {
+      close();
+      onaction(option.value);
+      return;
+    }
     const changed = option.value !== value;
     value = option.value;
     close();
@@ -196,8 +203,8 @@
     class="dropdown-trigger"
     {disabled}
     data-testid={testId}
-    aria-label={`${label}：${selected?.label || placeholder}`}
-    aria-haspopup={searchable ? "dialog" : "listbox"}
+    aria-label={onaction ? label : `${label}：${selected?.label || placeholder}`}
+    aria-haspopup={onaction ? "menu" : searchable ? "dialog" : "listbox"}
     aria-expanded={opened}
     aria-controls={`${id}-${searchable ? "popup" : "list"}`}
     popovertarget={`${id}-popup`}
@@ -248,10 +255,10 @@
       bind:this={list}
       id={`${id}-list`}
       class="dropdown-options"
-      role="listbox"
+      role={onaction ? "menu" : "listbox"}
       aria-label={label}
       aria-activedescendant={searchable ? undefined : activeId}
-      tabindex={searchable ? undefined : -1}
+      tabindex="-1"
       onkeydown={keydown}
     >
       {#if groups.length}
@@ -292,9 +299,10 @@
   <button
     type="button"
     id={optionId(option.value)}
-    role="option"
+    role={onaction ? "menuitem" : "option"}
     tabindex="-1"
-    aria-selected={option.value === value}
+    aria-selected={onaction ? undefined : option.value === value}
+    class:danger={option.danger}
     class:active={option.value === active}
     disabled={option.disabled}
     onmousedown={(event) => event.preventDefault()}
@@ -363,7 +371,7 @@
     color: var(--ink, var(--text));
     background: var(--surface);
     border: 1px solid var(--line, var(--border));
-    border-radius: 12px;
+    border-radius: var(--radius-panel, 8px);
     box-shadow: var(--shadow, 0 8px 28px #0003);
     flex-direction: column;
   }
@@ -418,6 +426,14 @@
   .dropdown-options button[aria-selected="true"] {
     color: var(--accent);
     font-weight: 600;
+  }
+  .dropdown-options button.danger {
+    color: var(--danger);
+    border-top-color: var(--line);
+  }
+  .dropdown-options button.danger:hover:not(:disabled),
+  .dropdown-options button.danger.active {
+    background: var(--danger-bg);
   }
   .dropdown-mark {
     flex: none;

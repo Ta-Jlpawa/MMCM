@@ -1,4 +1,7 @@
 <script lang="ts">
+  import type { Selection } from "../components/selection.svelte";
+  import FileChoice from "../components/FileChoice.svelte";
+  import ActionMenu from "../components/ActionMenu.svelte";
   import Dropdown from "../components/Dropdown.svelte";
   import { instanceLoaders } from "./selectOptions";
   import ModFileInfo from "./ModFileInfo.svelte";
@@ -13,7 +16,6 @@
   let {
     form = $bindable(),
     importMods = $bindable(false),
-    selectedPaths = $bindable([]),
     currentInstance,
     browser,
     listReady,
@@ -22,11 +24,11 @@
     instanceCount,
     groupCount,
     busy,
+    selection,
     actions,
   }: {
     form: ManagedInstance;
     importMods?: boolean;
-    selectedPaths?: string[];
     currentInstance: ManagedInstance | undefined;
     browser: ReturnType<typeof createInstanceBrowser>;
     listReady: boolean;
@@ -38,6 +40,7 @@
     instanceCount: number;
     groupCount: number;
     busy: boolean;
+    selection: Selection;
     actions: {
       pickDirectory: () => void;
       detect: () => void;
@@ -50,10 +53,10 @@
       appendLibrary: () => void;
       appendGroup: () => void;
       importExternal: () => void;
-      fileAction: (action: InstanceActionKind) => void;
-      createGroup: () => void;
-      copy: () => void;
-      enrich: () => void;
+      fileAction: (action: InstanceActionKind, paths: string[]) => void;
+      createGroup: (paths: string[]) => void;
+      copy: (paths: string[]) => void;
+      enrich: (paths: string[]) => void;
       editConfig: (file: InstanceFile) => void;
     };
   } = $props();
@@ -106,10 +109,12 @@
     if (limit < total) frame = requestAnimationFrame(more);
     return () => cancelAnimationFrame(frame);
   });
-  function togglePath(path: string) {
-    selectedPaths = selectedPaths.includes(path)
-      ? selectedPaths.filter((v) => v !== path)
-      : [...selectedPaths, path];
+  function choose(label: string, apply: (paths: string[]) => void) {
+    return () => selection.start({
+      label,
+      page: () => pageFiles.map(f => f.path),
+      apply,
+    });
   }
 </script>
 
@@ -156,56 +161,31 @@
     onclick={actions.save}>保存</button
   >
 </details>
-{#if currentInstance}<div class="toolbar">
-    <button class="danger" disabled={busy} onclick={actions.remove}
-      >删除实例</button
-    >
-    <button onclick={() => actions.openFolder(false)}>游戏文件夹</button>
-    <button onclick={() => actions.openFolder(true)}>模组文件夹</button>
-    <button onclick={actions.records}>操作记录</button>
-    <button disabled={busy || instanceCount < 2} onclick={actions.migrate}
-      >迁移设置与数据</button
-    >
-  </div>{/if}
 {#if currentInstance}
-  <div class="toolbar">
-    <button
-      disabled={busy || filesLoading || !!filesError}
-      onclick={actions.editStates}>修改实例模组</button
-    >
-    <button disabled={busy} onclick={actions.appendLibrary}>从模组库追加</button
-    >
-    <button disabled={busy || !groupCount} onclick={actions.appendGroup}
-      >追加 Mod 组</button
-    >
-    <button disabled={busy} onclick={actions.importExternal}
-      >添加外部文件</button
-    >
-    <button
-      disabled={busy || filesLoading || !!filesError || !selectedPaths.length}
-      onclick={() => actions.fileAction("import")}>导入库</button
-    >
-    <button
-      disabled={busy || filesLoading || !!filesError || !selectedPaths.length}
-      onclick={() => actions.fileAction("remove")}>删除</button
-    >
-    <button
-      disabled={busy || filesLoading || !!filesError || !selectedPaths.length}
-      onclick={actions.createGroup}>选中文件建组</button
-    >
-    <button
-      disabled={busy ||
-        filesLoading ||
-        !!filesError ||
-        !selectedPaths.length ||
-        instanceCount < 2}
-      onclick={actions.copy}>复制到实例</button
-    >
+  {@const unavailable = busy || filesLoading || !!filesError}
+  <div class="toolbar instance-actions">
+    <button class="primary" disabled={unavailable} onclick={actions.editStates}>修改实例模组</button>
+    <ActionMenu label="添加模组" disabled={busy} items={[
+      { label: "从模组库追加", run: actions.appendLibrary },
+      { label: "追加 Mod 组", run: actions.appendGroup, disabled: !groupCount },
+      { label: "添加外部文件", run: actions.importExternal },
+    ]} />
+    <ActionMenu label="批量操作" disabled={unavailable || !listReady || !files.length} items={[
+      { label: "导入库", run: choose("导入库", paths => actions.fileAction("import", paths)) },
+      { label: "选中文件建组", run: choose("选中文件建组", actions.createGroup) },
+      { label: "复制到实例", run: choose("复制到实例", actions.copy), disabled: instanceCount < 2 },
+      { label: "联网补充信息", run: choose("联网补充信息", actions.enrich) },
+      { label: "删除", run: choose("从实例删除模组", paths => actions.fileAction("remove", paths)), danger: true },
+    ]} />
+    <span class="spacer"></span>
+    <ActionMenu label="实例管理" items={[
+      { label: "游戏文件夹", run: () => actions.openFolder(false) },
+      { label: "模组文件夹", run: () => actions.openFolder(true) },
+      { label: "操作记录", run: actions.records },
+      { label: "迁移设置与数据", run: actions.migrate, disabled: busy || instanceCount < 2 },
+      { label: "删除实例", run: actions.remove, disabled: busy, danger: true },
+    ]} />
   </div>
-  <button
-    disabled={busy || filesLoading || !!filesError || !selectedPaths.length}
-    onclick={actions.enrich}>联网补充所选模组信息</button
-  >
   <div class="filters">
     <label class="grow"
       >搜索<input
@@ -214,18 +194,6 @@
         placeholder="名称或模组 ID"
       />
     </label>
-    <button
-      disabled={!listReady}
-      onclick={() =>
-        (selectedPaths = [
-          ...new Set([
-            ...selectedPaths,
-            ...pageFiles.map((f) => f.path),
-          ]),
-        ])}>选择当前页</button
-    >
-    <button onclick={() => (selectedPaths = [])}>清空选择</button>
-    <span>已选 {selectedPaths.length}</span>
   </div>
   {#if filesLoading || !listReady}<p class="muted" role="status">
       {files.length ? "正在检查文件变化…" : "正在读取实例模组…"}
@@ -236,12 +204,9 @@
   <div class="file-panel instance-files" aria-busy={filesLoading || !listReady || rendered < pageFiles.length}>
     {#each pageFiles.slice(0, rendered) as f (f.path)}
       <div class="file-row">
-        <input
-          type="checkbox"
-          aria-label={`选择 ${f.name}`}
-          checked={selectedPaths.includes(f.path)}
-          onchange={() => togglePath(f.path)}
-        />
+        {#if selection.operation}
+          <FileChoice {selection} id={f.path} name={f.name} />
+        {/if}
         <ModFileInfo file={f} {tags} oninspect={f.mods.length && !busy && !filesLoading && !filesError ? () => actions.editConfig(f) : undefined} />
         <ModVersions file={f} />
         <span class="badge">{f.enabled ? "启用" : "禁用"}</span>

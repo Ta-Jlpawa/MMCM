@@ -24,7 +24,6 @@ export function createLibraryBrowser(getData: () => LibraryCatalog) {
   const information = fromStore(fileInformation),
     revision = fromStore(onlineRevision);
   const libraryFiles = $derived(getData().files);
-  let selected = $state<string[]>([]);
   let tagDraft = $state<Record<string, string>>({});
   let detail = $state<LibraryFile | null>(null);
   let search = $state(""),
@@ -168,12 +167,6 @@ export function createLibraryBrowser(getData: () => LibraryCatalog) {
 
   return {
     diagnostics: () => ({ modelBuilds }),
-    get selected() {
-      return selected;
-    },
-    set selected(value: typeof selected) {
-      selected = value;
-    },
     get tagDraft() {
       return tagDraft;
     },

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Selection } from "../components/selection.svelte";
+  import FileChoice from "../components/FileChoice.svelte";
   import { expand, reveal } from "../components/motion";
   import Dropdown from "../components/Dropdown.svelte";
   import { filterLoaders, modSortOptions } from "./selectOptions";
@@ -12,6 +14,7 @@
   import { createLibraryBrowser } from "./libraryBrowser.svelte";
   let {
     busy,
+    selection,
     model,
     tags,
     propose,
@@ -21,6 +24,7 @@
     onreplace,
   }: {
     busy: boolean;
+    selection: Selection;
     model: ReturnType<typeof createLibraryBrowser>;
     tags: Record<string, string[]>;
     propose: (intent: LibraryIntent) => Promise<void>;
@@ -37,36 +41,26 @@
     identities = (f: LibraryFile) => model.identities(f),
     displayed = (f: LibraryFile) => model.displayed(f),
     dependencyNames = (f: LibraryFile) => model.dependencyNames(f);
-  function toggle(id: string) {
-    model.selected = model.selected.includes(id)
-      ? model.selected.filter((v) => v !== id)
-      : [...model.selected, id];
+  function choose(label: string, apply: (ids: string[]) => void, single = false) {
+    model.detail = null;
+    selection.start({ label, page: currentPage, apply, single });
+  }
+  function currentPage() {
+    return model.view === "identity"
+      ? model.pageIdentities.flatMap(key => model.identityFiles(key).map(f => f.id))
+      : model.pageFiles.map(f => f.id);
   }
 </script>
 
-<div class="toolbar">
+<div class="toolbar library-actions">
   <button class="primary" disabled={busy} onclick={onimport}>导入模组</button>
-  <button
-    disabled={busy || !model.selected.length}
-    onclick={() => propose({ kind: "deleteFiles", ids: model.selected })}
-    >移除选中</button
-  >
-  <button
-    disabled={busy || model.selected.length !== 1}
-    onclick={() => {
-      onreplace(model.selected[0]);
-    }}>替换库内文件</button
-  >
-  <button
-    disabled={busy || !model.selected.length}
-    onclick={() =>
-      startOnline({
-        kind: "enrich",
-        instanceId: null,
-        files: model.selected,
-        refresh: true,
-      })}>联网补充信息</button
-  >
+  <button disabled={busy || !model.matching.length}
+    onclick={() => choose("移除模组", ids => propose({ kind: "deleteFiles", ids }))}>移除模组</button>
+  <button disabled={busy || !model.matching.length}
+    onclick={() => choose("替换库内文件", ids => onreplace(ids[0]), true)}>替换库内文件</button>
+  <button disabled={busy || !model.matching.length}
+    onclick={() => choose("联网补充信息", files =>
+      startOnline({ kind: "enrich", instanceId: null, files, refresh: true }))}>联网补充信息</button>
   <span class="spacer"> </span>
   <Dropdown
     label="视图"
@@ -114,7 +108,7 @@
   />
   <Dropdown label="排序" bind:value={model.sort} options={modSortOptions} />
 </div>
-{#if model.pageFiles.length || model.selected.length || model.mcFilterError || (model.mcFilter && model.mcMatchedVersion !== model.mcFilter)}
+{#if model.mcFilterError || (model.mcFilter && model.mcMatchedVersion !== model.mcFilter)}
   <div class="selection-bar">
     {#if model.mcFilterError}<span role="status"
         >MC 筛选失败：{model.mcFilterError}</span
@@ -122,24 +116,6 @@
     {:else if model.mcFilter && model.mcMatchedVersion !== model.mcFilter}<span
         role="status">正在按 MC 版本筛选…</span
       >{/if}
-    {#if model.pageFiles.length || model.selected.length}
-      <span>已选 {model.selected.length} 个文件</span>
-      {#if model.pageFiles.length}
-        <button
-          disabled={busy}
-          onclick={() =>
-            (model.selected = [
-              ...new Set([
-                ...model.selected,
-                ...model.pageFiles.map((f) => f.id),
-              ]),
-            ])}>选择当前文件页</button
-        >
-      {/if}
-      {#if model.selected.length}
-        <button onclick={() => (model.selected = [])}>清空选择</button>
-      {/if}
-    {/if}
   </div>
 {/if}
 <div class="workspace" class:with-detail={model.detail !== null}>
@@ -153,17 +129,26 @@
     {#if model.view === "identity"}
       {#each model.pageIdentities as key (key)}
         <div class="identity-group">
-          <button
-            class="identity-heading"
-            aria-expanded={model.expanded.includes(key)}
-            onclick={() =>
-              (model.expanded = model.expanded.includes(key)
-                ? model.expanded.filter((v) => v !== key)
-                : [...model.expanded, key])}
-          >
-            <span>{model.expanded.includes(key) ? "−" : "+"} {key}</span>
-            <span>{model.identityFiles(key).length} 个文件</span>
-          </button>
+          <div class="identity-title">
+            {#if selection.operation && !selection.operation.single}
+              {@const files = model.identityFiles(key)}
+              {@const checked = files.filter(f => selection.selected.has(f.id)).length}
+              <input type="checkbox" aria-label={`选择 ${key} 的全部文件`}
+                checked={checked === files.length} indeterminate={checked > 0 && checked < files.length}
+                onchange={() => selection.toggleGroup(files.map(f => f.id))} />
+            {/if}
+            <button
+              class="identity-heading"
+              aria-expanded={model.expanded.includes(key)}
+              onclick={() =>
+                (model.expanded = model.expanded.includes(key)
+                  ? model.expanded.filter((v) => v !== key)
+                  : [...model.expanded, key])}
+            >
+              <span>{model.expanded.includes(key) ? "−" : "+"} {key}</span>
+              <span>{model.identityFiles(key).length} 个文件</span>
+            </button>
+          </div>
           {#if model.expanded.includes(key)}
             <div class="identity-files" transition:expand>
               {#each model.identityFiles(key) as f (f.id)}{@render libraryRow(f)}{/each}
@@ -232,16 +217,14 @@
 
 {#snippet libraryRow(f: LibraryFile)}
   <div class="file-row" class:missing={f.missing}>
-    <input
-      type="checkbox"
-      checked={model.selected.includes(f.id)}
-      aria-label={`选择 ${f.name}`}
-      onchange={() => toggle(f.id)}
-    />
+    {#if selection.operation}
+      <FileChoice {selection} id={f.id} name={f.name} />
+    {/if}
     <ModFileInfo
       file={f}
       {tags}
       oninspect={() => {
+        selection.cancel(false);
         model.detail = f;
         model.tagDraft = Object.fromEntries(
           ids(f.mods).map((id) => [id, (tags[id] || []).join(", ")]),
