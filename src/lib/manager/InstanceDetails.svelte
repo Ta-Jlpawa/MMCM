@@ -8,7 +8,7 @@
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import { createLibraryBrowser } from "./libraryBrowser.svelte";
   import { createInstanceBrowser } from "./instanceBrowser.svelte";
-  import type { ManagedInstance } from "../generated/Library";
+  import type { InstanceFile, ManagedInstance } from "../generated/Library";
   import type { InstanceActionKind } from "../generated/Commands";
   let {
     form = $bindable(),
@@ -54,6 +54,7 @@
       createGroup: () => void;
       copy: () => void;
       enrich: () => void;
+      editConfig: (file: InstanceFile) => void;
     };
   } = $props();
   const files = $derived(browser.files),
@@ -241,7 +242,7 @@
           checked={selectedPaths.includes(f.path)}
           onchange={() => togglePath(f.path)}
         />
-        <ModFileInfo file={f} {tags} />
+        <ModFileInfo file={f} {tags} oninspect={f.mods.length && !busy && !filesLoading && !filesError ? () => actions.editConfig(f) : undefined} />
         <ModVersions file={f} />
         <span class="badge">{f.enabled ? "启用" : "禁用"}</span>
       </div>

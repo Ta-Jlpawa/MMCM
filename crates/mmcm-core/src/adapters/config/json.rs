@@ -61,6 +61,38 @@ struct Scanner<'a> {
     entries: Vec<LocatedEntry>,
 }
 
+pub(super) fn simple_elements(
+    text: &str,
+) -> Option<Vec<(std::ops::Range<usize>, ConfigValueKind, String)>> {
+    let mut scanner = Scanner {
+        text,
+        cursor: 1,
+        entries: vec![],
+    };
+    let mut items = Vec::new();
+    loop {
+        scanner.whitespace();
+        if text.as_bytes().get(scanner.cursor) == Some(&b']') {
+            break;
+        }
+        let start = scanner.cursor;
+        scanner.value(&mut vec![], false, 0).ok()?;
+        let end = scanner.cursor;
+        let raw = &text[start..end];
+        let v: Value = serde_json::from_str(raw).ok()?;
+        let kind = kind(&v, raw);
+        if !scalar_kind(kind) {
+            return None;
+        }
+        items.push((start..end, kind, v.as_str().unwrap_or(raw).to_owned()));
+        scanner.whitespace();
+        if text.as_bytes().get(scanner.cursor) == Some(&b',') {
+            scanner.cursor += 1;
+        }
+    }
+    Some(items)
+}
+
 impl Scanner<'_> {
     fn whitespace(&mut self) {
         while self

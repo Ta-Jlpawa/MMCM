@@ -4,6 +4,21 @@ use mmcm_core::{
 };
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 mod library;
+use mmcm_core::application::config_editor::{
+    ConfigEditor, Request as EditorRequest, Response as EditorResponse,
+};
+#[tauri::command]
+async fn config_editor(
+    window: WebviewWindow,
+    service: State<'_, ConfigEditor>,
+    request: EditorRequest,
+) -> Result<EditorResponse, CommandError> {
+    library::authorize(&window)?;
+    let service = service.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || service.handle(request))
+        .await
+        .map_err(CommandError::internal)?
+}
 mod migration;
 mod modpacks;
 use mmcm_core::application::modpacks::session::PackService;
@@ -46,12 +61,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(info)
+        .manage(ConfigEditor::new(library.clone()))
         .manage(library)
         .manage(online)
         .manage(packs)
         .manage(migration)
         .invoke_handler(tauri::generate_handler![
             bootstrap_info,
+            config_editor,
             pack_pick,
             pack_inspect,
             pack_entries,
@@ -100,6 +117,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
                 api.prevent_close();
+                if window.app_handle().state::<ConfigEditor>().is_open() {
+                    use tauri::Emitter;
+                    let _ = window.emit("config-editor-close", ());
+                    return;
+                }
                 if window
                     .app_handle()
                     .state::<mmcm_core::application::library::LibraryService>()

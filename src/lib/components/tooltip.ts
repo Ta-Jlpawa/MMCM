@@ -146,6 +146,7 @@ function find(target: EventTarget | null) {
 
 // 只检查当前指向元素中的文字/图标，不把布局撑出的空白算作提示区域。
 function hitsContent(hint: Hint, x: number, y: number) {
+  if (hint.node.hasAttribute("data-tooltip-area")) return true;
   const root =
     hint.node.querySelector<HTMLElement>("[data-tooltip-content]") || hint.node;
   function visible(rect: DOMRect, element: Element) {

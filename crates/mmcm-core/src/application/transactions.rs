@@ -24,6 +24,7 @@ use crate::{
 pub use crate::storage::file_errors::TransactionError;
 // 计划不反序列化，候选内容只能由配置适配器或经过哈希校验的原始快照产生。
 pub struct FileChangePlan {
+    source_identity: Option<String>,
     pub(crate) root: GameDirectory,
     pub(crate) relative_path: PathBuf,
     pub(crate) format: ConfigFormat,
@@ -101,6 +102,7 @@ impl TransactionService {
         let format = config::format_for_path(relative_path);
         let preview = config::preview_patch(format, &source, edits)?;
         Ok(FileChangePlan {
+            source_identity: None,
             root: root.clone(),
             relative_path: relative_path.to_owned(),
             format,
@@ -108,6 +110,38 @@ impl TransactionService {
             preview,
             kind: OperationKind::Apply,
             parent_operation_id: None,
+        })
+    }
+
+    pub(crate) fn prepare_document(
+        &self,
+        root: &GameDirectory,
+        relative: &Path,
+        identity: &str,
+        expected: &str,
+        candidate: String,
+    ) -> Result<FileChangePlan, TransactionError> {
+        let resolved = root.resolve(relative)?;
+        let source = read_config(&resolved.path)?;
+        if fingerprint(&source) != expected
+            || platform::identity(&fs::File::open(&resolved.path)?)? != identity
+        {
+            return Err(TransactionError::FileChanged);
+        }
+        Ok(FileChangePlan {
+            root: root.clone(),
+            relative_path: relative.to_owned(),
+            format: config::format_for_path(relative),
+            source,
+            source_identity: Some(identity.to_owned()),
+            kind: OperationKind::Apply,
+            parent_operation_id: None,
+            preview: ConfigPatchPreview {
+                source_sha256: expected.to_owned(),
+                candidate_sha256: fingerprint(candidate.as_bytes()),
+                candidate_text: candidate,
+                changes: vec![],
+            },
         })
     }
 
@@ -128,6 +162,7 @@ impl TransactionService {
         let candidate_text =
             String::from_utf8(snapshot).map_err(|_| TransactionError::SnapshotInvalid)?;
         Ok(FileChangePlan {
+            source_identity: None,
             root,
             relative_path,
             format: operation.format,
@@ -351,6 +386,11 @@ impl TransactionService {
     }
 
     fn check_source(&self, plan: &FileChangePlan, target: &Path) -> Result<(), TransactionError> {
+        if let Some(identity) = &plan.source_identity
+            && platform::identity(&fs::File::open(target)?)? != *identity
+        {
+            return Err(TransactionError::FileChanged);
+        }
         if fingerprint(&read_config(target)?) != plan.preview.source_sha256 {
             return Err(TransactionError::FileChanged);
         }

@@ -63,3 +63,4 @@ pub fn bootstrap(executable: &Path) -> Result<(PortablePaths, BootstrapInfo), Co
     };
     Ok((paths, info))
 }
+pub mod config_editor;

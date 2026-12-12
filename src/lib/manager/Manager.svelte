@@ -1,5 +1,6 @@
 <script lang="ts">
   import InstanceDetails from "./InstanceDetails.svelte";
+  import ConfigEditor from "./ConfigEditor.svelte";
   import GroupDetails from "./GroupDetails.svelte";
   import Dropdown from "../components/Dropdown.svelte";
   import ActionIcon from "../components/ActionIcon.svelte";
@@ -109,6 +110,20 @@
   let counts = $derived(browser.counts);
   let groupRefresh: Promise<void> | null = null;
   let panelOrigin: HTMLElement | null = null;
+  let editing = $state<{instance:string; file:InstanceFile; modId:string} | null>(null);
+  let editor: ConfigEditor | undefined = $state();
+  let editorOrigin: HTMLElement | null = null;
+  function openConfig(file: InstanceFile) {
+    if (!currentInstance || !file.mods.length) return;
+    finishPageMotion();
+    editorOrigin = document.activeElement as HTMLElement;
+    editing = {instance: currentInstance.id, file, modId: (file.mods.find(m => !m.nestedPath) ?? file.mods[0]).id};
+  }
+  async function closeConfig() {
+    editing = null;
+    await tick();
+    if (!editing && panel === "instance") editorOrigin?.focus({preventScroll:true});
+  }
   let groupEnvironment = $state(emptyInstance().environment);
   const operations = new FileOperations(manager);
   let preview = $derived(operations.preview),
@@ -363,6 +378,10 @@
     )
       return;
     event.preventDefault();
+    if (editing) {
+      editor?.requestExit();
+      return;
+    }
     void closePanel();
   }
   function clone<T>(value: T): T {
@@ -499,6 +518,10 @@
   }
   async function navigate(next: typeof section, exportGroup = "") {
     if (migrationBlocked || packExportCommitting) return;
+    if (editing) {
+      editor?.requestExit(() => navigate(next, exportGroup));
+      return;
+    }
     const request = ++navigationRequest;
     if (next === section) {
       finishPageMotion();
@@ -1260,6 +1283,8 @@
       <section
         class="detail-view"
         aria-label="游戏实例详细编辑"
+        inert={!!editing}
+        class:behind-editor={!!editing}
         transition:panelTransition
         onintroend={() => {
           if (panel === "instance") instanceListReady = true;
@@ -1326,9 +1351,17 @@
                   files: selectedPaths,
                   refresh: true,
                 }),
+              editConfig: openConfig,
             }}
           />
         </div>
+      </section>
+    {/if}
+    {#if editing}
+      <section class="detail-view config-workspace" aria-label="模组配置编辑器" transition:panelTransition>
+        {#key editing}
+          <ConfigEditor bind:this={editor} instance={editing.instance} file={editing.file} initialMod={editing.modId} onclose={closeConfig}/>
+        {/key}
       </section>
     {/if}
   </main>

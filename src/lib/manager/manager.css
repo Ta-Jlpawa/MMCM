@@ -1122,6 +1122,9 @@ textarea {
 .detail-view[inert] {
   transform: translateX(100%);
 }
+.detail-view.behind-editor[inert] {
+  transform: translateX(0);
+}
 @starting-style {
   .detail-view { transform: translateX(100%); }
 }
