@@ -19,8 +19,10 @@ pub(crate) fn assess_environment(
         for m in &top {
             if m.loader != env.loader {
                 reasons.push(format!(
-                    "{} 声明 {:?}，实例为 {:?}",
-                    m.name, m.loader, env.loader
+                    ui_text!("errors.declaresInstanceUses"),
+                    file = m.name,
+                    declared = format!("{:?}", m.loader),
+                    actual = format!("{:?}", env.loader)
                 ));
             }
         }
@@ -30,7 +32,7 @@ pub(crate) fn assess_environment(
         .as_deref()
         .and_then(|v| minecraft_support(mods, v, info));
     if mc == Some(false) {
-        reasons.push("MC 支持声明不包含目标版本".into());
+        reasons.push(ui_text!("errors.targetMCVersionNotListed").into());
     }
     let compatible = if !reasons.is_empty() {
         Some(false)
@@ -88,7 +90,12 @@ pub(crate) fn direct_dependencies(
                 let name = names.get(d.id.as_str()).copied().unwrap_or(&d.id);
                 notices.push(format!("{} → {}", m.name, name));
                 if !names.contains_key(d.id.as_str()) {
-                    missing.push(format!("{}（{}）缺少直接依赖：{}", m.name, file.name, name));
+                    missing.push(format!(
+                        ui_text!("errors.missingDirectDependency"),
+                        name = m.name,
+                        id = file.name,
+                        dependency = name
+                    ));
                 }
             }
         }
@@ -97,7 +104,11 @@ pub(crate) fn direct_dependencies(
             .iter()
             .filter(|m| m.nested_path.as_ref().is_some_and(|p| !p.contains("!/")))
         {
-            notices.push(format!("{} 包含：{}", file.name, m.name));
+            notices.push(format!(
+                ui_text!("errors.contains"),
+                file = file.name,
+                items = m.name
+            ));
         }
     }
     (missing, notices)

@@ -425,9 +425,10 @@ pub(crate) fn detect_environment(
             || environment.loader != LoaderKind::Unknown
             || !environment.evidence.is_empty()
         {
-            environment
-                .evidence
-                .push(format!("{}:运行环境声明", name.to_string_lossy()));
+            environment.evidence.push(format!(
+                ui_text!("errors.environmentDeclaration"),
+                name = name.to_string_lossy()
+            ));
             candidates.push(environment);
         }
     }
@@ -645,7 +646,7 @@ pub(crate) fn environment_from_version(value: &serde_json::Value) -> InstanceEnv
     }
     environment
         .evidence
-        .push("游戏目录中的版本 JSON 声明".into());
+        .push(ui_text!("errors.versionJSONInGameFolder").into());
     environment
 }
 

@@ -149,7 +149,8 @@ impl InstanceService {
             }
         }
         if environment.manual {
-            environment.evidence = vec!["用户校正：仅登记环境，不安装或升级游戏".into()];
+            environment.evidence =
+                vec![ui_text!("errors.manualCorrectionRegisterOnlyWithoutInstallingOr").into()];
         } else {
             environment =
                 scan::detect_environment(&self.game(&self.get(id)?)?, &AtomicBool::new(false))?;

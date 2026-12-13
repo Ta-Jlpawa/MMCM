@@ -56,15 +56,16 @@ impl CatalogStore {
             "SELECT (SELECT value FROM app_metadata WHERE key='designv1'),(SELECT value FROM app_metadata WHERE key='designv1-format')",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let format_version = version
             .map(|v| {
-                v.parse::<u32>()
-                    .map_err(|_| CommandError::new("invalidData", "目录格式版本无效"))
+                v.parse::<u32>().map_err(|_| {
+                    CommandError::new("invalidData", ui_text!("errors.invalidCatalogVersion"))
+                })
             })
             .transpose()?
             .unwrap_or(0);
         if format_version > FORMAT {
             return Err(CommandError::new(
                 "unsupportedCatalogFormat",
-                "目录格式高于当前支持版本，原数据未修改",
+                ui_text!("errors.newerCatalogFormatExistingDataUnchanged"),
             ));
         }
         let document = raw
@@ -86,9 +87,9 @@ impl CatalogStore {
         self.read_snapshot()
     }
     fn read_snapshot<T: DeserializeOwned>(&self) -> Result<T> {
-        self.document()?
-            .map(|d| d.catalog)
-            .ok_or_else(|| CommandError::new("catalogMissing", "主目录尚未初始化"))
+        self.document()?.map(|d| d.catalog).ok_or_else(|| {
+            CommandError::new("catalogMissing", ui_text!("errors.catalogNotInitialized"))
+        })
     }
     pub fn write(&self) -> Result<CatalogWrite<'_>> {
         let lease = platform::data_mutex(self.paths.data_root()).map_err(|e| {
@@ -139,7 +140,7 @@ impl CatalogStore {
         {
             return Err(CommandError::new(
                 "sourceChanged",
-                "实例或数据目录已改变，请重新检查",
+                ui_text!("errors.instanceOrDataFolderChangedRecheck"),
             ));
         }
         let mut affected = vec![];
@@ -189,18 +190,19 @@ pub(crate) fn location(
     id: &str,
     mode: MigrationRoot,
 ) -> Result<super::GameDirectory> {
-    let instance = c
-        .instances
-        .iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| CommandError::new("notFound", "实例已被移除"))?;
+    let instance =
+        c.instances.iter().find(|i| i.id == id).ok_or_else(|| {
+            CommandError::new("notFound", ui_text!("errors.instanceRemovedDetail"))
+        })?;
     let directory = match mode {
         MigrationRoot::Instance => &instance.directory,
         MigrationRoot::GameRoot => {
             &c.game_roots
                 .iter()
                 .find(|r| r.instance_ids.iter().any(|v| v == id))
-                .ok_or_else(|| CommandError::new("notFound", "实例没有所属游戏根目录"))?
+                .ok_or_else(|| {
+                    CommandError::new("notFound", ui_text!("errors.instanceHasNoGameRoot"))
+                })?
                 .directory
         }
     };
@@ -224,7 +226,10 @@ impl CatalogWrite<'_> {
                 {
                     let backup = rusqlite::backup::Backup::new(&source, &mut destination)?;
                     if !matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done) {
-                        return Err(CommandError::new("busy", "目录升级备份未完成"));
+                        return Err(CommandError::new(
+                            "busy",
+                            ui_text!("errors.catalogUpgradeBackupIncomplete"),
+                        ));
                     }
                 }
                 drop(destination);
@@ -239,7 +244,10 @@ impl CatalogWrite<'_> {
     }
     pub fn commit(&self, expected: u32, catalog: &LibraryCatalog) -> Result<()> {
         if self.snapshot()?.revision != expected {
-            return Err(CommandError::new("stalePlan", "目录修订已变化，请重新准备"));
+            return Err(CommandError::new(
+                "stalePlan",
+                ui_text!("errors.catalogRevisionChangedPrepareAgain"),
+            ));
         }
         self.persist(catalog)
     }

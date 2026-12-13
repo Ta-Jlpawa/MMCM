@@ -1,3 +1,5 @@
+import { message as uiText } from "../i18n/messages";
+import { tr, format } from "../i18n";
 import type { ChangeScope } from "../generated/Commands";
 
 import { formatError } from "./errors";
@@ -66,15 +68,15 @@ export function createMigrationController(
       counts.set(instance.name, (counts.get(instance.name) || 0) + 1);
     return counts;
   });
-  const categories = [
-    { id: "settings", name: "原版游戏设置" },
-    { id: "servers", name: "服务器列表" },
-    { id: "resources", name: "材质包" },
-    { id: "shaders", name: "光影包" },
-    { id: "saves", name: "存档" },
+  const categories = $derived([
+    { id: "settings", name: tr("migration.minecraftSettings") },
+    { id: "servers", name: tr("migration.serverList") },
+    { id: "resources", name: tr("migration.resourcePacks") },
+    { id: "shaders", name: tr("migration.shaderPacks") },
+    { id: "saves", name: tr("migration.worlds") },
     { id: "dh", name: "Distant Horizons" },
-    { id: "xaero", name: "Xaero 地图与路标" },
-  ];
+    { id: "xaero", name: tr("migration.xaeroMapsAndWaypoints") },
+  ]);
   const target = $derived(
     getCatalog().instances.find((i) => i.id === targetId),
   );
@@ -94,11 +96,11 @@ export function createMigrationController(
   const size = (value: string) => {
     const n = Number(value);
     return n >= 1073741824
-      ? `${(n / 1073741824).toFixed(2)} GB`
+      ? `${format().number.format(Math.round(n / 1073741824 * 100) / 100)} GB`
       : n >= 1048576
-        ? `${(n / 1048576).toFixed(1)} MB`
+        ? `${format().number.format(Math.round(n / 1048576 * 10) / 10)} MB`
         : n >= 1024
-          ? `${(n / 1024).toFixed(1)} KB`
+          ? `${format().number.format(Math.round(n / 1024 * 10) / 10)} KB`
           : `${n} B`;
   };
   $effect(() => {
@@ -235,7 +237,7 @@ export function createMigrationController(
     try {
       await pendingEstimate;
       if (cancelling) {
-        error = "已取消，未修改文件";
+        error = tr("migration.cancelledNoFilesChanged");
         return;
       }
       const result = await migrationSession<MigrationPreview>(
@@ -246,7 +248,7 @@ export function createMigrationController(
       );
       if (disposed) return;
       if (cancelling) {
-        error = "已取消，未修改文件";
+        error = tr("migration.cancelledNoFilesChanged");
         return;
       }
       preview = result;
@@ -277,10 +279,11 @@ export function createMigrationController(
         try {
           await onchanged(outcome.scope);
         } catch (e) {
-          error = `迁移已完成，但记录刷新失败：${formatError(e)}。请关闭窗口后刷新实例。`;
+          error = tr("migration.transferFinishedButHistoryCouldNot", { reason: formatError(e) });
         }
+        const completed = outcome.message;
         notify(
-          outcome.message,
+          () => uiText(completed),
           outcome.skipped.length || outcome.residuals.length
             ? "warning"
             : "success",
@@ -313,7 +316,7 @@ export function createMigrationController(
     void discover();
     let unlisten: (() => void) | undefined;
     void listen("migration-close-blocked", () =>
-      notify("迁移正在处理，请先取消迁移并等待回退完成", "info"),
+      notify(() => tr("migration.cancelTheTransferAndWaitFor"), "info"),
     ).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;

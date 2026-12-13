@@ -49,7 +49,11 @@ impl OnlineService {
         self.job(id)?
             .view
             .lock()
-            .map(|v| v.clone())
+            .map(|v| {
+                let mut snapshot = v.clone();
+                snapshot.ui = crate::domain::UiMessage::describe(&v.phase);
+                snapshot
+            })
             .map_err(message)
     }
     pub fn progress(&self, id: &str) -> OResult<OnlineProgress> {
@@ -57,6 +61,7 @@ impl OnlineService {
         let job = self.job(id)?;
         let view = job.view.lock().map_err(message)?;
         Ok(OnlineProgress {
+            ui: crate::domain::UiMessage::describe(&view.phase),
             id: view.id.clone(),
             revision: view.revision,
             state: view.state,
@@ -75,7 +80,7 @@ impl OnlineService {
             .map_err(message)?
             .get(id)
             .cloned()
-            .ok_or("任务不存在".into())
+            .ok_or(ui_text!("errors.taskNotFound").into())
     }
     pub fn start(&self, request: OnlineRequest) -> OResult<OnlineTask> {
         let mut jobs = self.jobs.lock().map_err(message)?;
@@ -85,10 +90,14 @@ impl OnlineService {
             .count()
             >= 2
         {
-            return Err(CommandError::new("busy", "上一操作仍在清理，请稍后再试"));
+            return Err(CommandError::new(
+                "busy",
+                ui_text!("errors.previousOperationStillCleaningUpRetryLater"),
+            ));
         }
         let id = uid();
         let view = OnlineTask {
+            ui: None,
             information_hashes: vec![],
             id: id.clone(),
             revision: 0,
@@ -104,7 +113,7 @@ impl OnlineService {
             }
             .into(),
             state: OnlineState::Review,
-            phase: "准备任务".into(),
+            phase: ui_text!("progress.preparingTask").into(),
             target_name: None,
             environment: None,
             items: vec![],
@@ -167,20 +176,26 @@ impl OnlineService {
             .count()
             >= 2
         {
-            return Err(CommandError::new("busy", "上一操作仍在清理，请稍后重试"));
+            return Err(CommandError::new(
+                "busy",
+                ui_text!("errors.previousOperationStillCleaningUpTryAgain"),
+            ));
         }
-        let job = jobs.get(id).cloned().ok_or("任务不存在")?;
+        let job = jobs
+            .get(id)
+            .cloned()
+            .ok_or(ui_text!("errors.taskNotFound"))?;
         let mut view = job.view.lock().map_err(message)?;
         if view.revision != revision || job.busy.load(Ordering::SeqCst) {
             return Err(CommandError::new(
                 "stalePlan",
-                "任务已变化或正在处理，请等待最新结果",
+                ui_text!("errors.taskChangedOrBusyWaitForUpdates"),
             ));
         }
         if job.cancel.load(Ordering::SeqCst)
             || matches!(view.state.as_str(), "completed" | "cancelled")
         {
-            return Err("操作已结束".into());
+            return Err(ui_text!("errors.operationEnded").into());
         }
         let running_state = view.state.transition(OnlineState::Running)?;
         let mut draft = job
@@ -188,11 +203,11 @@ impl OnlineService {
             .lock()
             .map_err(message)?
             .take()
-            .ok_or("任务内容不可用")?;
+            .ok_or(ui_text!("errors.taskDataUnavailable"))?;
         job.busy.store(true, Ordering::SeqCst);
         drop(jobs);
         view.state = running_state;
-        view.phase = "正在处理".into();
+        view.phase = ui_text!("progress.processing").into();
         view.error = None;
         view.outcome = None;
         view.preview = None;
@@ -217,7 +232,9 @@ impl OnlineService {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 service.run(&job, &mut draft, action)
             }))
-            .unwrap_or_else(|_| Err("联网任务异常中止，目标文件未继续提交".into()));
+            .unwrap_or_else(|_| {
+                Err(ui_text!("errors.onlineTaskInterruptedFurtherWritesStopped").into())
+            });
             let mut view = job.view.lock().unwrap_or_else(|p| p.into_inner());
             if may_change_information
                 && before_information != service.store().ok().map(|s| s.revision())
@@ -241,9 +258,9 @@ impl OnlineService {
                     view.state = view.state.transition(state).unwrap_or(OnlineState::Failed);
                     view.outcome = outcome;
                     view.phase = if state == "completed" {
-                        "操作完成"
+                        ui_text!("progress.operationCompleted")
                     } else {
-                        "请核对本次结果"
+                        ui_text!("progress.reviewTheResults")
                     }
                     .into();
                 }
@@ -254,7 +271,7 @@ impl OnlineService {
                         OnlineState::Failed
                     };
                     view.error = Some(error);
-                    view.phase = "操作未完成".into();
+                    view.phase = ui_text!("progress.operationIncomplete").into();
                 }
             }
             if (view.state == "cancelled" || view.state == "completed")
@@ -287,18 +304,18 @@ impl OnlineService {
         match action {
             Some(OnlineAction::Apply { mode }) => {
                 if !matches!(mode.as_str(), "compatible" | "all") {
-                    return Err("追加方案无效".into());
+                    return Err(ui_text!("errors.invalidAdditionPlan").into());
                 }
                 draft.mode = mode;
                 self.prepare(job, draft)?;
                 if draft.preview.is_none() {
-                    return Err("文件信息已变化，请取消后重新选择".into());
+                    return Err(ui_text!("errors.fileDetailsChangedCancelAndSelectAgain").into());
                 }
                 return self.commit(job, draft, true);
             }
             Some(OnlineAction::Finish) => {
                 if draft.target.is_some() {
-                    return Err("复制任务尚未提交，请使用取消结束".into());
+                    return Err(ui_text!("errors.copyPendingCancelToFinish").into());
                 }
                 return Ok((OnlineState::Completed, None));
             }
@@ -321,7 +338,7 @@ impl OnlineService {
                 platform,
             }) => {
                 if query.trim().is_empty() || query.len() > 200 {
-                    return Err("请输入有效搜索内容".into());
+                    return Err(ui_text!("errors.enterAValidSearchTerm").into());
                 }
                 let projects = self
                     .provider_for(platform)?
@@ -337,7 +354,7 @@ impl OnlineService {
                     .project(&project.project_id, &job.cancel)
                     .map_err(message)?;
                 if resolved.platform != project.platform || resolved.id != project.project_id {
-                    return Err("平台返回了不匹配的项目".into());
+                    return Err(ui_text!("errors.platformReturnedADifferentProject").into());
                 }
                 store.put(
                     &project_key(project.platform, &project.project_id),
@@ -354,7 +371,7 @@ impl OnlineService {
                 row.project = Some(project);
                 row.public.projects.clear();
                 row.public.error = None;
-                row.public.message = "项目关联已更新，可重新查询文件信息".into();
+                row.public.message = ui_text!("backend.projectLinkedRefreshFileInformation").into();
                 row.public.info = store.info(&row.public.sha256);
                 if let Some(info) = row.public.info.as_mut() {
                     info.project = Some(resolved);
@@ -379,7 +396,7 @@ impl OnlineService {
                 row.pin = None;
                 row.public.projects.clear();
                 row.public.error = None;
-                row.public.message = "项目关联已更新，可重新查询文件信息".into();
+                row.public.message = ui_text!("backend.projectLinkedRefreshFileInformation").into();
                 row.public.info = store.info(&row.public.sha256);
                 row.project = row.public.info.as_ref().and_then(|i| i.project_ref());
                 row.public.selected = None;
@@ -404,7 +421,7 @@ impl OnlineService {
                 } = &source
                 {
                     if file_id.is_some() && project_id.is_none() {
-                        return Err("固定文件必须同时指定项目".into());
+                        return Err(ui_text!("errors.pinnedFilesRequireAProject").into());
                     }
                     if project_id.iter().chain(file_id).any(|s| {
                         s.is_empty()
@@ -413,7 +430,7 @@ impl OnlineService {
                                 .bytes()
                                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
                     }) {
-                        return Err("来源标识无效".into());
+                        return Err(ui_text!("errors.invalidSourceID").into());
                     }
                 }
                 let row = row_mut(draft, &item_id)?;
@@ -446,7 +463,7 @@ impl OnlineService {
                     .as_ref()
                     .is_some_and(|id| !row.options.contains_key(id))
                 {
-                    return Err("候选已失效".into());
+                    return Err(ui_text!("errors.candidateExpired").into());
                 }
                 row.public.selected = candidate_id;
                 update_status(row);
@@ -468,7 +485,7 @@ impl OnlineService {
                         .as_ref()
                         .is_none_or(|v| v.trim().is_empty())
                 {
-                    return Err("请先补齐目标实例的 MC 版本和受支持加载器".into());
+                    return Err(ui_text!("errors.setAMinecraftVersionAndSupportedLoader").into());
                 }
                 draft.target_stamp = inventory_stamp(&target).map_err(message)?;
                 draft.target_identity = target_identity(&target)?;
@@ -483,7 +500,7 @@ impl OnlineService {
                         .groups
                         .iter()
                         .find(|g| &g.id == group_id)
-                        .ok_or("Mod 组不存在")?
+                        .ok_or(ui_text!("errors.modGroupNotFound"))?
                         .entries
                         .iter()
                         .map(|e| e.file_id.clone())
@@ -503,14 +520,14 @@ impl OnlineService {
                 paths,
             } => {
                 if source_id == target_id {
-                    return Err("请选择其他目标实例".into());
+                    return Err(ui_text!("errors.chooseADifferentTargetInstance").into());
                 }
                 let source = find_instance(&state, source_id).map_err(message)?;
                 let target = find_instance(&state, target_id).map_err(message)?.clone();
                 if resolve_directory(Path::new(&source.mods_directory)).map_err(message)?
                     == resolve_directory(Path::new(&target.mods_directory)).map_err(message)?
                 {
-                    return Err("源、目标共用同一个 mods 目录，无法进行独立副本复制".into());
+                    return Err(ui_text!("errors.sourceAndDestinationShareAModsFolder").into());
                 }
                 if !target.environment.loader.supports_mods()
                     || target
@@ -519,7 +536,7 @@ impl OnlineService {
                         .as_ref()
                         .is_none_or(|v| v.trim().is_empty())
                 {
-                    return Err("请先补齐目标实例的 MC 版本和受支持加载器".into());
+                    return Err(ui_text!("errors.setAMinecraftVersionAndSupportedLoader").into());
                 }
                 draft.source_environment = Some(source.environment.clone());
                 draft.source_identity = Some(target_identity(source)?);
@@ -548,7 +565,7 @@ impl OnlineService {
                     .iter()
                     .find(|g| &g.id == group_id)
                     .and_then(|g| g.entries.iter().find(|e| e.file_id == source.file.id))
-                    .ok_or("组成员已变化")?
+                    .ok_or(ui_text!("errors.groupMembersChanged"))?
                     .enabled;
             }
             if let Some(existing) = draft
@@ -557,7 +574,9 @@ impl OnlineService {
                 .find(|r| r.public.sha256 == source.file.sha256)
             {
                 if existing.public.enabled != source.enabled {
-                    return Err("相同内容有矛盾的启用状态，请只选择一份".into());
+                    return Err(
+                        ui_text!("errors.identicalContentHasConflictingStatesSelectOne").into(),
+                    );
                 }
                 continue;
             }
@@ -615,14 +634,14 @@ impl OnlineService {
                 message: error.map(|e| e.to_string()).unwrap_or_else(|| {
                     if draft.target.is_none() {
                         if info.as_ref().is_some_and(|i| i.exact.is_some()) {
-                            "已关联平台具体文件"
+                            ui_text!("backend.linkedToASpecificPlatformFile")
                         } else {
-                            "未唯一识别；可搜索并确认项目"
+                            ui_text!("backend.ambiguousMatchSearchAndConfirmProject")
                         }
                     } else if compatible == Some(true) {
-                        "原文件兼容目标，不升级"
+                        ui_text!("backend.originalCompatibleKeepingThisVersion")
                     } else {
-                        "不兼容或无法判断，可查找适配版本或明确复制原件"
+                        ui_text!("backend.compatibilityUnknownOrUnsupportedFindACompatible")
                     }
                     .into()
                 }),
@@ -672,9 +691,13 @@ impl OnlineService {
         if !draft.blockers.is_empty() {
             return Err(draft.blockers.join("\n").into());
         }
-        let preview = draft.preview.as_ref().ok_or("请先准备复制文件")?;
+        let preview = draft
+            .preview
+            .as_ref()
+            .ok_or(ui_text!("errors.prepareFilesFirst"))?;
         cancelled(&job.cancel).map_err(message)?;
-        job.view.lock().map_err(message)?.phase = "正在写入并校验；取消会尝试回退".into();
+        job.view.lock().map_err(message)?.phase =
+            ui_text!("progress.writingAndVerifyingCancellingAttemptsRollback").into();
         let result = self
             .library
             .execute_prepared(&preview.id, force, &job.cancel)
@@ -716,7 +739,7 @@ impl OnlineService {
                     .filter_map(|r| r.original.as_ref())
                     .any(|s| s.file.sha256 == file.sha256 && s.path == path)
                 {
-                    return Err("所选库文件或库位置已变化，请重新选择".into());
+                    return Err(ui_text!("errors.libraryFileOrLocationChangedSelectAgain").into());
                 }
             }
         }
@@ -726,7 +749,7 @@ impl OnlineService {
                 .groups
                 .iter()
                 .find(|g| &g.id == group_id)
-                .ok_or("Mod 组已移除")?;
+                .ok_or(ui_text!("errors.modGroupRemoved"))?;
             if group.entries.len() != draft.rows.len()
                 || group.entries.iter().any(|e| {
                     !draft
@@ -743,7 +766,7 @@ impl OnlineService {
                         })
                 })
             {
-                return Err("Mod 组内容已变化，请重新选择".into());
+                return Err(ui_text!("errors.groupChangedSelectAgain").into());
             }
         }
         if let OnlineRequest::Copy { source_id, .. } = &draft.request {
@@ -753,14 +776,14 @@ impl OnlineService {
                 || serde_json::to_value(&source.environment).map_err(message)?
                     != serde_json::to_value(&draft.source_environment).map_err(message)?
             {
-                return Err("来源目录或环境已变化，请取消并重新创建复制任务".into());
+                return Err(ui_text!("errors.sourceFolderOrEnvironmentChangedRestartCopy").into());
             }
         }
         for source in draft.rows.iter().filter_map(|r| r.original.as_ref()) {
             if hash_if_exists(&source.path).map_err(message)?.as_deref()
                 != Some(&source.file.sha256)
             {
-                return Err("来源文件已变化，请取消并重新选择".into());
+                return Err(ui_text!("errors.sourceFileChangedCancelAndSelectAgain").into());
             }
         }
         Ok(())
@@ -768,7 +791,7 @@ impl OnlineService {
     fn prepare(&self, job: &Job, draft: &mut Draft) -> OResult<bool> {
         let store = self.store()?;
         if draft.target.is_none() {
-            return Err("信息补充任务没有复制目标".into());
+            return Err(ui_text!("errors.metadataTaskHasNoCopyDestination").into());
         }
         if !draft.blockers.is_empty() {
             return Err(draft.blockers.join("\n").into());
@@ -804,11 +827,14 @@ impl OnlineService {
             } else if let Some(prepared) = draft.prepared.get(&candidate.public.id) {
                 prepared.clone()
             } else {
-                let (version, file) = candidate.remote.as_ref().ok_or("候选缺少来源")?;
+                let (version, file) = candidate
+                    .remote
+                    .as_ref()
+                    .ok_or(ui_text!("errors.candidateHasNoSource"))?;
                 if !file.digest().valid() {
                     return Err(CommandError::new(
                         "checksumUnavailable",
-                        "平台未提供有效校验信息，不能下载",
+                        ui_text!("errors.missingVerificationDataCannotDownload"),
                     ));
                 }
                 crate::storage::game_paths::validate_relative(Path::new(&file.filename))
@@ -816,7 +842,7 @@ impl OnlineService {
                 if Path::new(&file.filename).components().count() != 1
                     || !file.filename.to_ascii_lowercase().ends_with(".jar")
                 {
-                    return Err("平台文件名无效".into());
+                    return Err(ui_text!("errors.invalidPlatformFileName").into());
                 }
                 let dir = job.directory.join(format!(
                     "{}-{}",
@@ -830,7 +856,7 @@ impl OnlineService {
                 }
                 {
                     let mut view = job.view.lock().map_err(message)?;
-                    view.phase = format!("下载 {}", file.filename);
+                    view.phase = format!(ui_text!("progress.downloading"), name = file.filename);
                     view.downloaded = 0;
                     view.download_total = file.size;
                 }
@@ -859,7 +885,8 @@ impl OnlineService {
                     if matches!(error.code.as_str(), "sourcesUnavailable" | "sourceDisabled") {
                         let missing = row_mut(draft, &row.public.id)?;
                         missing.public.status = OnlineItemState::Unresolved;
-                        missing.public.message = "缺失模组，可重试下载或更换版本".into();
+                        missing.public.message =
+                            ui_text!("errors.missingModRetryOrChooseAnotherVersion").into();
                         missing.public.error = Some(error.clone());
                     }
                     return Err(error);
@@ -876,7 +903,8 @@ impl OnlineService {
                         matches!(e.code.as_str(), "sourcesUnavailable" | "sourceDisabled")
                     }) {
                         downloaded.public.error = None;
-                        downloaded.public.message = "已下载并校验".into();
+                        downloaded.public.message =
+                            ui_text!("backend.downloadedAndVerified").into();
                         update_status(downloaded);
                     }
                     let mut view = job.view.lock().map_err(message)?;
@@ -922,10 +950,10 @@ impl OnlineService {
             if candidate.remote.is_some() {
                 if declared_version(&source.file.mods) != candidate.public.version {
                     draft.warnings.push(format!(
-                        "{}：平台版本 {}，JAR 声明 {}，请核对",
-                        row.public.name,
-                        candidate.public.version,
-                        declared_version(&source.file.mods)
+                        ui_text!("errors.platformVersionJARDeclaresPleaseReview"),
+                        file = row.public.name,
+                        platform = candidate.public.version,
+                        version = declared_version(&source.file.mods)
                     ));
                     changed = true;
                 }
@@ -935,8 +963,8 @@ impl OnlineService {
                     .is_some_and(|old| ids(&old.file.mods) != ids(&source.file.mods))
                 {
                     draft.warnings.push(format!(
-                        "{}：下载后的顶层 Mod ID 与来源不同，请核对替换影响",
-                        row.public.name
+                        ui_text!("errors.topLevelModIDChangedReviewReplacement"),
+                        file = row.public.name
                     ));
                     changed = true;
                 }
@@ -963,8 +991,8 @@ impl OnlineService {
             {
                 changed = true;
                 draft.warnings.push(format!(
-                    "{}：准备后无法确认完整环境兼容，请核对声明",
-                    source.file.name
+                    ui_text!("errors.compatibilityUncertainAfterPreparationReviewDeclarations"),
+                    file = source.file.name
                 ));
             }
             desired.push(source);
@@ -983,8 +1011,8 @@ impl OnlineService {
         for row in draft.rows.iter().filter(|r| !r.public.dependency) {
             if selected_candidate(row, &draft.mode).is_some_and(|c| c.support != Some(true)) {
                 compatibility.push(format!(
-                    "{}：保留原件，目标环境不兼容或无法确认",
-                    row.public.name
+                    ui_text!("errors.keepingOriginalDespiteIncompatibleOrUnknownEnvironment"),
+                    file = row.public.name
                 ));
             }
         }
@@ -994,8 +1022,8 @@ impl OnlineService {
             .filter(|r| r.public.dependency && r.public.selected.is_none())
         {
             compatibility.push(format!(
-                "缺少直接必需依赖：{}（未获取或无法定位）",
-                row.public.name
+                ui_text!("errors.missingRequiredDirectDependencyUnavailableOrNot"),
+                name = row.public.name
             ));
         }
         let (preview, replaces) = self
@@ -1034,7 +1062,7 @@ fn row_mut<'a>(draft: &'a mut Draft, id: &str) -> OResult<&'a mut Row> {
         .rows
         .iter_mut()
         .find(|r| r.public.id == id)
-        .ok_or("项目已变化".into())
+        .ok_or(ui_text!("errors.projectChanged").into())
 }
 pub(super) fn publish_row(job: &Job, row: &Row, index: usize) -> OResult<()> {
     let mut view = job.view.lock().map_err(message)?;

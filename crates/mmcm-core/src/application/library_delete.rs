@@ -31,11 +31,14 @@ impl LibraryService {
         let registered = platform::directory_guard(source)?;
         let directory = GameDirectory::open(source)?;
         if platform::identity(&registered)? != directory.identity {
-            return Err(rule("实例目录已变化，请重新确认"));
+            return Err(rule(ui_text!("errors.instanceFolderChangedConfirmAgain")));
         }
         let source = directory.path();
-        let parent =
-            GameDirectory::open(source.parent().ok_or_else(|| rule("不能删除磁盘根目录"))?)?;
+        let parent = GameDirectory::open(
+            source
+                .parent()
+                .ok_or_else(|| rule(ui_text!("errors.cannotDeleteADriveRoot")))?,
+        )?;
         let data = self.paths.data_root();
         let protected = [normalized(&self.root(state)), normalized(data)];
         let protected_parent = ["USERPROFILE", "WINDIR", "ProgramFiles", "ProgramData"]
@@ -48,16 +51,18 @@ impl LibraryService {
             || protected_parent
             || source.join("versions").is_dir()
         {
-            return Err(rule(
-                "目录包含共享游戏文件、程序数据或模组库，无法彻底删除；可解除管理",
-            ));
+            return Err(rule(ui_text!(
+                "errors.folderContainsSharedGameFilesApplicationData"
+            )));
         }
         for root in &state.game_roots {
             let path = normalized(Path::new(&root.directory));
             if inside(&path, source)
                 || (inside(source, &path) && !inside(parent.path(), &path.join("versions")))
             {
-                return Err(rule("所选目录涉及共享游戏根目录，无法彻底删除；可解除管理"));
+                return Err(rule(ui_text!(
+                    "errors.sharedGameRootInvolvedStopManagingInstead"
+                )));
             }
         }
         for other in state
@@ -68,7 +73,9 @@ impl LibraryService {
             for raw in [&other.directory, &other.mods_directory] {
                 let path = normalized(Path::new(raw));
                 if inside(&path, source) || inside(source, &path) {
-                    return Err(rule("所选目录与其他实例重叠，无法彻底删除；可解除管理"));
+                    return Err(rule(ui_text!(
+                        "errors.overlapsOtherInstancesStopManagingInstead"
+                    )));
                 }
             }
         }
@@ -89,7 +96,9 @@ impl LibraryService {
 fn guard(directory: &GameDirectory) -> Result<fs::File> {
     let handle = platform::directory_guard(directory.path())?;
     if platform::identity(&handle)? != directory.identity {
-        return Err(rule("目录在确认后已变化，请重新确认"));
+        return Err(rule(ui_text!(
+            "errors.folderChangedAfterConfirmationConfirmAgain"
+        )));
     }
     Ok(handle)
 }
@@ -128,7 +137,7 @@ pub(super) fn execute(
     let verify = || -> Result<fs::File> {
         let handle = platform::directory_guard(&staged)?;
         if platform::identity(&handle)? != deletion.directory.identity {
-            return Err(rule("待删除目录身份不一致"));
+            return Err(rule(ui_text!("errors.folderIdentityMismatch")));
         }
         Ok(handle)
     };
@@ -141,6 +150,7 @@ pub(super) fn execute(
         Ok(())
     })();
     let outcome = |success, message, residual_directory, scope| LibraryOutcome {
+        ui: None,
         success,
         message,
         residual_directory,
@@ -156,7 +166,11 @@ pub(super) fn execute(
         if let Err(restore_error) = restored {
             return Ok(outcome(
                 false,
-                format!("删除失败，实例目录未能移回：{error}，{restore_error}"),
+                format!(
+                    ui_text!("errors.deletionFailedCouldNotRestoreInstanceFolder"),
+                    error = error,
+                    restore_error = restore_error
+                ),
                 Some(display(&staging)),
                 scope,
             ));
@@ -164,7 +178,10 @@ pub(super) fn execute(
         let _ = fs::remove_dir(&staging);
         return Ok(outcome(
             false,
-            format!("删除失败，实例目录已移回：{error}"),
+            format!(
+                ui_text!("errors.deletionFailedInstanceFolderRestored"),
+                error = error
+            ),
             None,
             scope,
         ));
@@ -179,10 +196,18 @@ pub(super) fn execute(
     if let Err(error) = removal.and_then(|()| Ok(fs::remove_dir(&staging)?)) {
         return Ok(outcome(
             false,
-            format!("实例已解除管理，但部分文件未能删除：{error}"),
+            format!(
+                ui_text!("errors.instanceUnregisteredButSomeFilesRemain"),
+                error = error
+            ),
             Some(display(&staging)),
             plan.scope,
         ));
     }
-    Ok(outcome(true, "已彻底删除实例".into(), None, plan.scope))
+    Ok(outcome(
+        true,
+        ui_text!("backend.instancePermanentlyDeleted").into(),
+        None,
+        plan.scope,
+    ))
 }

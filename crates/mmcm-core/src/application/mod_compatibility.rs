@@ -118,7 +118,11 @@ pub(crate) fn check(
             impacts.push(impact(
                 "DUPLICATE_MOD_ID",
                 ImpactLevel::Block,
-                format!("{}：操作后重复声明 {id}", instance.name),
+                format!(
+                    ui_text!("errors.duplicateDeclarationOfAfterOperation"),
+                    name = instance.name,
+                    id = id
+                ),
             ));
         }
     }
@@ -130,8 +134,9 @@ pub(crate) fn check(
                     "ENVIRONMENT_UNKNOWN",
                     ImpactLevel::Unknown,
                     format!(
-                        "{}：运行环境不完整，无法确认 {} 的适用性",
-                        instance.name, m.id
+                        ui_text!("errors.incompleteEnvironmentCannotVerify"),
+                        name = instance.name,
+                        target = m.id
                     ),
                 ));
             }
@@ -140,13 +145,17 @@ pub(crate) fn check(
                     impacts.push(impact(
                         "RUNTIME_SIDE_MISMATCH",
                         ImpactLevel::Block,
-                        format!("{} 只声明 {} 运行侧", m.id, m.environment),
+                        format!(
+                            ui_text!("errors.onlyDeclaresTheSide"),
+                            name = m.id,
+                            side = m.environment
+                        ),
                     ))
                 }
                 ("client" | "server", RuntimeSide::Unknown) => impacts.push(impact(
                     "RUNTIME_SIDE_UNKNOWN",
                     ImpactLevel::Unknown,
-                    format!("{}：运行侧未知", m.id),
+                    format!(ui_text!("errors.unknownRuntimeSide"), name = m.id),
                 )),
                 _ => (),
             }
@@ -165,7 +174,7 @@ pub(crate) fn check(
                 impacts.push(impact(
                     "DEPENDENCY_SIDE_UNKNOWN",
                     ImpactLevel::Unknown,
-                    format!("{} 的依赖 {} 受运行侧限制", m.id, dependency.id),
+                    format!(ui_text!("errors.dependencyHasSideRestrictions"), mod = m.id, dependency = dependency.id),
                 ));
                 continue;
             }
@@ -220,9 +229,7 @@ pub(crate) fn check(
                         ImpactLevel::Block
                     },
                     format!(
-                        "{} 声明与 {} {} 不兼容",
-                        m.id, dependency.id, dependency.constraint
-                    ),
+                        ui_text!("errors.declaresIncompatibilityWith"), name = m.id, mod = dependency.id, version = dependency.constraint),
                 ));
             }
             if required && (!present || matches == Some(false)) {
@@ -253,24 +260,24 @@ pub(crate) fn check(
                     "REQUIRED_DEPENDENCY_UNSATISFIED",
                     level,
                     format!(
-                        "{} 需要 {} {}；目标清单不满足",
-                        m.id, dependency.id, dependency.constraint
-                    ),
+                        ui_text!("errors.requiresTargetDoesNotSatisfyThis"), name = m.id, mod = dependency.id, version = dependency.constraint),
                 ));
             } else if (required || incompatible) && matches.is_none() {
                 impacts.push(impact(
                     "DEPENDENCY_CONSTRAINT_UNKNOWN",
                     ImpactLevel::Unknown,
                     format!(
-                        "{} → {} {}：无法完整判断",
-                        m.id, dependency.id, dependency.constraint
-                    ),
+                        ui_text!("errors.uncertain"), name = m.id, mod = dependency.id, version = dependency.constraint),
                 ));
             } else if !required && !incompatible && !present {
                 impacts.push(impact(
                     "OPTIONAL_DEPENDENCY_MISSING",
                     ImpactLevel::Notice,
-                    format!("{} 的可选依赖 {} 未安装", m.id, dependency.id),
+                    format!(
+                        ui_text!("errors.optionalDependencyMissing"),
+                        name = m.id,
+                        dependency = dependency.id
+                    ),
                 ));
             }
         }

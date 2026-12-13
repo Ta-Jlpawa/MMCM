@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { format as localeFormat, tr } from "../i18n";
   let {
     downloaded,
     total,
@@ -15,15 +16,15 @@
 
 <div class="download-progress">
   <div class="progress-labels">
-    <span>当前模组 <strong>{percent}%</strong></span>{#if count > 1}<span
-        >已下载模组 <strong>{completed}/{count}</strong></span
+    <span>{tr("common.currentMod")} <strong>{localeFormat().percent.format(percent / 100)}</strong></span>{#if count > 1}<span
+        >{tr("common.modsDownloaded")} <strong>{completed}/{count}</strong></span
       >{/if}
   </div>
   <progress
-    aria-label="当前模组下载进度"
+    aria-label={tr("common.currentModProgress")}
     max="100"
     value={percent}
-    aria-valuetext={`${percent}%，已下载 ${completed}/${count} 个模组`}
+    aria-valuetext={tr("common.modsDownloadedLabel", { percent: localeFormat().percent.format(percent / 100), done: completed, total: count })}
   ></progress>
 </div>
 

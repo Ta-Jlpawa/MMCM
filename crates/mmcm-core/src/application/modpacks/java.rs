@@ -38,7 +38,7 @@ impl JavaManager {
         if !matches!(major, 17 | 21 | 25) {
             return Err(error(
                 "unsupportedEnvironment",
-                format!("首版暂不支持 Java {major}"),
+                format!(ui_text!("errors.javaUnsupported"), major = major),
             ));
         }
         fs::create_dir_all(work)?;
@@ -47,7 +47,10 @@ impl JavaManager {
             if self.probe(&path, major, work, cancel)? {
                 return Ok(Some(path));
             }
-            return Err(error("javaMismatch", format!("请选择 Java {major} x64")));
+            return Err(error(
+                "javaMismatch",
+                format!(ui_text!("errors.chooseJavaX64"), major = major),
+            ));
         }
         let mut candidates = BTreeSet::new();
         if let Some(home) = std::env::var_os("JAVA_HOME") {
@@ -130,7 +133,10 @@ impl JavaManager {
     }
     pub fn offer(&self, major: u32, cancel: &AtomicBool) -> Result<RuntimeOffer> {
         if !matches!(major, 17 | 21 | 25) {
-            return Err(error("unsupportedEnvironment", "未支持的 Java 主版本"));
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unsupportedJavaVersion"),
+            ));
         }
         let value=self.http.json(&format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse"),DownloadKind::Runtime,cancel)?;
         let release = value
@@ -143,27 +149,43 @@ impl JavaManager {
                         && v["binary"]["image_type"].as_str() == Some("jdk")
                 })
             })
-            .ok_or_else(|| error("runtimeUnavailable", "官方未提供所需 Java Windows x64 ZIP"))?;
-        let name = release["release_name"]
-            .as_str()
-            .ok_or_else(|| error("invalidMetadata", "Java 发行物缺少版本"))?;
+            .ok_or_else(|| {
+                error(
+                    "runtimeUnavailable",
+                    ui_text!("errors.noOfficialWindowsX64JavaZIPAvailable"),
+                )
+            })?;
+        let name = release["release_name"].as_str().ok_or_else(|| {
+            error(
+                "invalidMetadata",
+                ui_text!("errors.missingJavaReleaseVersion"),
+            )
+        })?;
         relative(name)?;
         if name.contains('/') {
-            return Err(error("invalidMetadata", "Java 发行物名称无效"));
+            return Err(error(
+                "invalidMetadata",
+                ui_text!("errors.invalidJavaReleaseName"),
+            ));
         }
         let p = &release["binary"]["package"];
         let url = p["link"]
             .as_str()
             .filter(|s| s.ends_with(".zip"))
-            .ok_or_else(|| error("runtimeUnavailable", "Java 发行物不是可移植 ZIP"))?;
+            .ok_or_else(|| {
+                error(
+                    "runtimeUnavailable",
+                    ui_text!("errors.javaDistributionIsNotAPortableZIP"),
+                )
+            })?;
         let hash = p["checksum"]
             .as_str()
             .filter(|s| crate::adapters::modpack::valid_hash(s, 64))
-            .ok_or_else(|| error("invalidMetadata", "Java 发行物缺少 SHA-256"))?;
+            .ok_or_else(|| error("invalidMetadata", ui_text!("errors.javaReleaseLacksSHA256")))?;
         let bytes = p["size"]
             .as_u64()
             .filter(|n| *n > 0 && *n <= MAX_FILE)
-            .ok_or_else(|| error("invalidMetadata", "Java 发行物大小无效"))?;
+            .ok_or_else(|| error("invalidMetadata", ui_text!("errors.invalidJavaReleaseSize")))?;
         Ok(RuntimeOffer {
             public: JavaDownloadOffer {
                 major,
@@ -204,8 +226,11 @@ impl JavaManager {
     ) -> Result<PathBuf> {
         self.install_runtime(offer, work, &job.cancel, |spec, archive| {
             self.http
-                .download_for_import(spec, "受管 Java", archive, job)?;
-            job.phase(crate::domain::PackState::Installing, "校验并安装受管 Java");
+                .download_for_import(spec, ui_text!("errors.managedJava"), archive, job)?;
+            job.phase(
+                crate::domain::PackState::Installing,
+                ui_text!("progress.verifyingAndInstallingManagedJava"),
+            );
             Ok(())
         })
     }
@@ -223,7 +248,7 @@ impl JavaManager {
             .map_err(|e| error("packPath", e.to_string()))?;
         let destination = PathBuf::from(&offer.public.destination);
         if destination.parent() != Some(root.as_path()) {
-            return Err(error("packPath", "Java 目标目录无效"));
+            return Err(error("packPath", ui_text!("errors.invalidJavaDestination")));
         }
         if destination.exists() {
             return verified_runtime(
@@ -251,25 +276,31 @@ impl JavaManager {
         extract_zip(&archive, &content, cancel)?;
         let java = runtime_java(&content)?;
         if !self.probe(&java, offer.public.major, work, cancel)? {
-            return Err(error("integrity", "下载的 Java 与声明版本/架构不一致"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.javaVersionOrArchitectureMismatch"),
+            ));
         }
         let relative_java = java
             .strip_prefix(&content)
-            .map_err(|_| error("packPath", "Java 路径越界"))?
+            .map_err(|_| error("packPath", ui_text!("errors.javaPathOutOfBounds")))?
             .to_owned();
         files::cancelled(cancel)?;
-        let receipt = RuntimeReceipt {
-            major: offer.public.major,
-            archive_sha256: offer
-                .hashes
-                .sha256
-                .clone()
-                .ok_or_else(|| error("integrity", "Java 归档缺少摘要"))?,
-            java: relative_java.to_string_lossy().replace('\\', "/"),
-            files: files::inventory(&content, cancel)?,
-        };
-        let receipt_bytes = serde_json::to_vec(&receipt)
-            .map_err(|_| error("internal", "无法保存运行时校验记录"))?;
+        let receipt =
+            RuntimeReceipt {
+                major: offer.public.major,
+                archive_sha256: offer.hashes.sha256.clone().ok_or_else(|| {
+                    error("integrity", ui_text!("errors.javaArchiveDigestMissing"))
+                })?,
+                java: relative_java.to_string_lossy().replace('\\', "/"),
+                files: files::inventory(&content, cancel)?,
+            };
+        let receipt_bytes = serde_json::to_vec(&receipt).map_err(|_| {
+            error(
+                "internal",
+                ui_text!("errors.cannotSaveRuntimeVerificationRecord"),
+            )
+        })?;
         let mut receipt_file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -301,12 +332,22 @@ fn verified_runtime(
         .take(crate::adapters::modpack::MAX_MANIFEST + 1)
         .read_to_end(&mut data)?;
     if data.len() as u64 > crate::adapters::modpack::MAX_MANIFEST {
-        return Err(error("runtimeConflict", "运行时校验记录过大"));
+        return Err(error(
+            "runtimeConflict",
+            ui_text!("errors.runtimeVerificationRecordTooLarge"),
+        ));
     }
-    let receipt: RuntimeReceipt = serde_json::from_slice(&data)
-        .map_err(|_| error("runtimeConflict", "受管 Java 缺少有效校验记录"))?;
+    let receipt: RuntimeReceipt = serde_json::from_slice(&data).map_err(|_| {
+        error(
+            "runtimeConflict",
+            ui_text!("errors.missingOrInvalidJavaVerificationRecord"),
+        )
+    })?;
     if receipt.major != major || archive.is_some_and(|hash| hash != receipt.archive_sha256) {
-        return Err(error("runtimeConflict", "现有受管 Java 与选定发行物不一致"));
+        return Err(error(
+            "runtimeConflict",
+            ui_text!("errors.managedJavaDiffersFromSelectedRelease"),
+        ));
     }
     let mut actual = files::inventory(root, cancel)?;
     actual.retain(|f| f.0 != RECEIPT);
@@ -318,12 +359,15 @@ fn verified_runtime(
     {
         return Err(error(
             "runtimeConflict",
-            "受管 Java 文件发生变化，请重新安装该运行时",
+            ui_text!("errors.managedJavaFilesChangedReinstallRuntime"),
         ));
     }
     let path = files::child(root, &receipt.java)?;
     if !actual.iter().any(|f| f.0 == receipt.java) {
-        return Err(error("runtimeConflict", "Java 入口未被校验记录覆盖"));
+        return Err(error(
+            "runtimeConflict",
+            ui_text!("errors.javaEntryNotCoveredByVerification"),
+        ));
     }
     Ok(path)
 }
@@ -341,15 +385,21 @@ fn runtime_java(root: &Path) -> Result<PathBuf> {
         }
     }
     if paths.len() != 1 {
-        return Err(error("invalidMetadata", "Java 归档没有唯一的可执行入口"));
+        return Err(error(
+            "invalidMetadata",
+            ui_text!("errors.noUniqueExecutableInJavaArchive"),
+        ));
     }
     Ok(paths.remove(0))
 }
 pub fn extract_zip(archive: &Path, target: &Path, cancel: &AtomicBool) -> Result<()> {
-    let mut zip =
-        zip::ZipArchive::new(files::open(archive)?).map_err(|_| error("integrity", "归档损坏"))?;
+    let mut zip = zip::ZipArchive::new(files::open(archive)?)
+        .map_err(|_| error("integrity", ui_text!("errors.corruptArchive")))?;
     if zip.len() > MAX_ENTRIES {
-        return Err(error("packBudget", "归档条目超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.tooManyArchiveEntriesDetail"),
+        ));
     }
     let mut seen = BTreeSet::new();
     let mut total = 0u64;
@@ -357,19 +407,25 @@ pub fn extract_zip(archive: &Path, target: &Path, cancel: &AtomicBool) -> Result
         files::cancelled(cancel)?;
         let mut entry = zip
             .by_index(index)
-            .map_err(|_| error("integrity", "归档条目不可读"))?;
+            .map_err(|_| error("integrity", ui_text!("errors.unreadableArchiveEntry")))?;
         let name = relative(
             entry
                 .name()
-                .map_err(|_| error("packPath", "文件名无效"))?
+                .map_err(|_| error("packPath", ui_text!("errors.invalidFileName")))?
                 .trim_end_matches('/'),
         )?;
         if !seen.insert(name.to_lowercase()) {
-            return Err(error("packCollision", "归档含重复路径"));
+            return Err(error(
+                "packCollision",
+                ui_text!("errors.duplicateArchivePaths"),
+            ));
         }
         let mode = entry.unix_mode().unwrap_or(0) & 0o170000;
         if !matches!(mode, 0 | 0o100000 | 0o040000) {
-            return Err(error("packPath", "归档包含链接或特殊文件"));
+            return Err(error(
+                "packPath",
+                ui_text!("errors.archiveContainsLinksOrSpecialFiles"),
+            ));
         }
         if entry.is_dir() {
             continue;
@@ -377,9 +433,12 @@ pub fn extract_zip(archive: &Path, target: &Path, cancel: &AtomicBool) -> Result
         let size = entry.size();
         total = total
             .checked_add(size)
-            .ok_or_else(|| error("packBudget", "展开大小溢出"))?;
+            .ok_or_else(|| error("packBudget", ui_text!("errors.extractedSizeOverflow")))?;
         if size > MAX_FILE || total > MAX_EXPANDED {
-            return Err(error("packBudget", "归档超出展开预算"));
+            return Err(error(
+                "packBudget",
+                ui_text!("errors.archiveExceedsExtractionLimit"),
+            ));
         }
         let _guards = files::mkdir_parents(target, &name)?;
         let mut output = fs::OpenOptions::new()
@@ -392,18 +451,24 @@ pub fn extract_zip(archive: &Path, target: &Path, cancel: &AtomicBool) -> Result
             files::cancelled(cancel)?;
             let n = entry
                 .read(&mut buffer)
-                .map_err(|_| error("integrity", "解压校验失败"))?;
+                .map_err(|_| error("integrity", ui_text!("errors.extractionVerificationFailed")))?;
             if n == 0 {
                 break;
             }
             count += n as u64;
             if count > size {
-                return Err(error("integrity", "展开大小与声明不一致"));
+                return Err(error(
+                    "integrity",
+                    ui_text!("errors.extractedSizeDiffersFromDeclaration"),
+                ));
             }
             output.write_all(&buffer[..n])?;
         }
         if count != size {
-            return Err(error("integrity", "解压数据不完整"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.incompleteExtractedData"),
+            ));
         }
         output.sync_all()?;
     }

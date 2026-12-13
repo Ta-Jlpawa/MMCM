@@ -67,10 +67,11 @@ impl Job {
         Self {
             inner: Mutex::new((
                 PackProgress {
+                    ui: None,
                     id: id.into(),
                     revision: 0,
                     state: PackState::Ready,
-                    phase: "准备就绪".into(),
+                    phase: ui_text!("progress.ready").into(),
                     done_bytes: 0,
                     current_file: None,
                     download: None,
@@ -165,6 +166,7 @@ impl Job {
         if matches!(view.state, PackState::Installing | PackState::Acquiring) {
             view.download = self.downloads.lock().unwrap().snapshot();
         }
+        view.ui = crate::domain::UiMessage::describe(&view.phase);
         view
     }
     pub fn ask(&self, question: PackQuestion) -> Result<PackDecision> {
@@ -173,7 +175,7 @@ impl Job {
         job.0.state = PackState::AwaitingDecision;
         job.0.revision = job.0.revision.saturating_add(1);
         job.0.question = Some(question);
-        job.0.phase = "等待处理".into();
+        job.0.phase = ui_text!("progress.waitingForInput").into();
         job.0.current_file = None;
         job.0.total_bytes = None;
         self.downloads.lock().unwrap().visible = false;
@@ -194,7 +196,10 @@ impl Job {
             || job.0.state != PackState::AwaitingDecision
             || job.1.is_some()
         {
-            return Err(error("staleDecision", "此确认已过期，请查看最新状态"));
+            return Err(error(
+                "staleDecision",
+                ui_text!("errors.confirmationExpiredCheckLatestStatus"),
+            ));
         }
         let valid = match (&job.0.question, &decision) {
             (Some(PackQuestion::Export { .. }), PackDecision::Export) => true,
@@ -233,13 +238,16 @@ impl Job {
             _ => false,
         };
         if !valid {
-            return Err(error("invalidDecision", "选择与当前待处理事项不一致"));
+            return Err(error(
+                "invalidDecision",
+                ui_text!("errors.choiceDoesNotMatchPendingRequest"),
+            ));
         }
         job.0.revision = job.0.revision.saturating_add(1);
         job.1 = Some(decision);
         job.0.question = None;
         job.0.state = PackState::Acquiring;
-        job.0.phase = "正在应用选择".into();
+        job.0.phase = ui_text!("progress.applyingSelection").into();
         self.wake.notify_all();
         Ok(())
     }
@@ -254,7 +262,7 @@ impl Job {
         self.cancel.store(true, Ordering::Release);
         if job.0.state != PackState::Committing {
             job.0.state = PackState::Cancelling;
-            job.0.phase = "正在取消并清理".into();
+            job.0.phase = ui_text!("progress.cancellingAndCleaningUp").into();
         }
         self.wake.notify_all();
     }
@@ -290,7 +298,10 @@ impl PackService {
         let mut state = self.state.lock().unwrap();
         state.selections.retain(|_, s| s.last.elapsed() < IDLE);
         if state.selections.len() >= 256 {
-            return Err(error("busy", "文件选择数量已达上限，请重新打开操作"));
+            return Err(error(
+                "busy",
+                ui_text!("errors.selectionLimitReachedReopenTheOperation"),
+            ));
         }
         let handle = uuid::Uuid::new_v4().to_string();
         let exists = output.as_ref().is_some_and(|o| o.previous.is_some());
@@ -317,7 +328,12 @@ impl PackService {
             .get(id)
             .filter(|s| s.kind == kind && s.last.elapsed() < IDLE)
             .cloned()
-            .ok_or_else(|| error("staleSelection", "文件选择已失效，请重新选择"))
+            .ok_or_else(|| {
+                error(
+                    "staleSelection",
+                    ui_text!("errors.selectionExpiredSelectAgain"),
+                )
+            })
     }
     pub(super) fn selected_path(&self, id: &str, kind: PackPicker) -> Result<PathBuf> {
         Ok(self.selected(id, kind)?.path)
@@ -380,7 +396,10 @@ impl PackService {
             .plans
             .retain(|id, r| Some(id) == active.as_ref() || r.last.elapsed() < IDLE);
         if state.plans.len() - usize::from(state.active.is_some()) >= 4 {
-            return Err(error("busy", "已有四份待处理计划，请关闭其中一份"));
+            return Err(error(
+                "busy",
+                ui_text!("errors.fourPlansPendingCloseOneFirst"),
+            ));
         }
         state.plans.insert(
             id.clone(),
@@ -432,7 +451,10 @@ impl PackService {
             Plan::Export(tree) => tree.page(parent, offset, limit),
             Plan::Import { pack, .. } => {
                 if !parent.is_empty() {
-                    return Err(error("invalidEntry", "导入清单没有该目录"));
+                    return Err(error(
+                        "invalidEntry",
+                        ui_text!("errors.folderNotInImportManifest"),
+                    ));
                 }
                 Ok(PackEntryPage {
                     total: pack.files.len() as u32,
@@ -448,7 +470,12 @@ impl PackService {
                             } else {
                                 f.path.clone()
                             },
-                            category: if f.is_mod { "模组" } else { "文件" }.into(),
+                            category: if f.is_mod {
+                                ui_text!("backend.mods")
+                            } else {
+                                ui_text!("backend.files")
+                            }
+                            .into(),
                             directory: false,
                             selected: f.required,
                             bytes: f.size.unwrap_or(0),
@@ -464,18 +491,24 @@ impl PackService {
         let (plan, job) = {
             let mut s = self.state.lock().unwrap();
             if s.closing {
-                return Err(error("closing", "程序正在结束整合包操作"));
+                return Err(error(
+                    "closing",
+                    ui_text!("errors.finishingModpackOperation"),
+                ));
             }
             if s.active.is_some() {
-                return Err(error("busy", "已有整合包操作正在执行"));
+                return Err(error(
+                    "busy",
+                    ui_text!("errors.anotherModpackOperationIsRunning"),
+                ));
             }
             let r = record(&mut s, id)?;
             let mut view = r.job.inner.lock().unwrap();
             if view.0.state != PackState::Ready {
-                return Err(error("stalePlan", "此计划已经执行"));
+                return Err(error("stalePlan", ui_text!("errors.planAlreadyExecuted")));
             }
             view.0.state = PackState::Inspecting;
-            view.0.phase = "复核计划".into();
+            view.0.phase = ui_text!("progress.recheckingPlan").into();
             drop(view);
             let result = (r.plan.clone(), r.job.clone());
             s.active = Some(id.into());
@@ -488,13 +521,13 @@ impl PackService {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 service.run(plan, options, &worker)
             }))
-            .unwrap_or_else(|_| Err(error("internal", "整合包执行遇到内部错误")));
+            .unwrap_or_else(|_| Err(error("internal", ui_text!("errors.internalModpackError"))));
             let mut s = service.state.lock().unwrap();
             let mut view = worker.inner.lock().unwrap();
             match result {
                 Ok(outcome) => {
                     view.0.state = PackState::Completed;
-                    view.0.phase = "已完成".into();
+                    view.0.phase = ui_text!("progress.completed").into();
                     view.0.outcome = Some(outcome);
                 }
                 Err(e) => {
@@ -504,9 +537,9 @@ impl PackService {
                         PackState::Failed
                     };
                     view.0.phase = if view.0.state == PackState::Cancelled {
-                        "已取消".into()
+                        ui_text!("progress.cancelled").into()
                     } else {
-                        "操作失败".into()
+                        ui_text!("progress.operationFailed").into()
                     };
                     view.0.error = Some(e);
                 }
@@ -538,7 +571,7 @@ impl PackService {
                     .selected(output_selection, PackPicker::Output)?
                     .output
                     .expect("输出选择");
-                job.phase(PackState::Packing, "准备导出");
+                job.phase(PackState::Packing, ui_text!("progress.preparingExport"));
                 loop {
                     files::cancelled(&job.cancel)?;
                     let result = tree.execute(
@@ -547,7 +580,7 @@ impl PackService {
                         &output,
                         &job.cancel,
                         &mut |phase, n, total| {
-                            if phase == "发布整合包" {
+                            if phase == ui_text!("progress.publishingModpack") {
                                 job.phase(PackState::Committing, phase);
                             }
                             job.progress(phase, n, total)
@@ -560,10 +593,16 @@ impl PackService {
                             overwrite: output.previous.is_some(),
                         })? {
                             PackDecision::Export => {
-                                job.phase(PackState::Packing, "导出整合包");
+                                job.phase(
+                                    PackState::Packing,
+                                    ui_text!("progress.exportingModpack"),
+                                );
                                 Ok(())
                             }
-                            _ => Err(error("invalidDecision", "无效导出决定")),
+                            _ => Err(error(
+                                "invalidDecision",
+                                ui_text!("errors.invalidExportDecision"),
+                            )),
                         },
                     );
                     match result {
@@ -574,14 +613,22 @@ impl PackService {
                                 replaceable_ids: vec![],
                             })? {
                                 PackDecision::Retry => {}
-                                _ => return Err(error("invalidDecision", "导出信息查询需要重试")),
+                                _ => {
+                                    return Err(error(
+                                        "invalidDecision",
+                                        ui_text!("errors.retryExportInformationQuery"),
+                                    ));
+                                }
                             }
                         }
                         result => break result,
                     }
                 }
             }
-            _ => Err(error("invalidState", "操作与计划类型不一致")),
+            _ => Err(error(
+                "invalidState",
+                ui_text!("errors.operationAndPlanTypesDiffer"),
+            )),
         }
     }
     pub fn snapshot(&self, id: &str) -> Result<PackProgress> {
@@ -602,7 +649,7 @@ impl PackService {
     pub fn release(&self, id: &str) -> Result<()> {
         let mut s = self.state.lock().unwrap();
         if s.active.as_deref() == Some(id) {
-            return Err(error("busy", "请等待整合包操作清理完成"));
+            return Err(error("busy", ui_text!("errors.waitForCleanupToFinish")));
         }
         s.plans.remove(id);
         Ok(())
@@ -643,9 +690,9 @@ fn record<'a>(state: &'a mut State, id: &str) -> Result<&'a mut Record> {
     let r = state
         .plans
         .get_mut(id)
-        .ok_or_else(|| error("stalePlan", "计划已释放"))?;
+        .ok_or_else(|| error("stalePlan", ui_text!("errors.planReleased")))?;
     if state.active.as_deref() != Some(id) && r.last.elapsed() >= IDLE {
-        return Err(error("stalePlan", "计划已过期"));
+        return Err(error("stalePlan", ui_text!("errors.planExpired")));
     }
     r.last = Instant::now();
     Ok(r)

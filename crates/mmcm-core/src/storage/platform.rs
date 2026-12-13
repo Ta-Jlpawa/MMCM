@@ -28,7 +28,7 @@ mod windows {
         if value.contains(&0) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "路径包含空字符",
+                ui_text!("errors.nullCharacterInPath"),
             ));
         }
         Ok(value.into_iter().chain([0]).collect())
@@ -76,7 +76,7 @@ mod windows {
         if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "目录包含重解析点",
+                ui_text!("errors.folderContainsReparsePoints"),
             ));
         }
         Ok(file)
@@ -129,7 +129,7 @@ mod windows {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
-                    "同一目录已经有活动任务",
+                    ui_text!("errors.taskAlreadyActiveInThisFolder"),
                 ));
             }
             let local = LocalLease { name: key.clone() };
@@ -148,7 +148,10 @@ mod windows {
                 });
             }
             let error = if result == WAIT_TIMEOUT {
-                io::Error::new(io::ErrorKind::WouldBlock, "目录正在被另一个任务使用")
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    ui_text!("errors.anotherTaskIsUsingThisFolder"),
+                )
             } else {
                 io::Error::last_os_error()
             };
@@ -248,7 +251,10 @@ pub(crate) use windows::{
 mod unsupported {
     use super::*;
     fn error() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "当前事务后端仅支持 Windows")
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            ui_text!("errors.transactionsRequireWindows"),
+        )
     }
     pub(crate) struct DirectoryMutex;
     impl DirectoryMutex {
@@ -278,7 +284,10 @@ mod unsupported {
         Err(error())
     }
     pub(crate) fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "仅支持 Windows"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            ui_text!("errors.windowsOnly"),
+        ))
     }
     pub(crate) fn delete_open(_: &File) -> io::Result<()> {
         Err(error())

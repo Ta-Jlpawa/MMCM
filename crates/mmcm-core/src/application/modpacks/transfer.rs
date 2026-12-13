@@ -146,7 +146,7 @@ impl Hashes {
             sha512: self.sha512.map(|h| format!("{:x}", h.finalize())),
         };
         if !files::matches(&actual, expected) {
-            return Err(error("integrity", "模组内容摘要不匹配"));
+            return Err(error("integrity", ui_text!("errors.modDigestMismatch")));
         }
         Ok(())
     }
@@ -183,11 +183,17 @@ fn stream(
     loop {
         files::cancelled(cancel)?;
         if network && start.elapsed() > Duration::from_secs(3600) {
-            return Err(error("downloadInterrupted", "单文件下载超时"));
+            return Err(error(
+                "downloadInterrupted",
+                ui_text!("errors.fileDownloadTimedOut"),
+            ));
         }
         let n = input.read(&mut buf).map_err(|e| {
             if network {
-                error("downloadInterrupted", format!("下载响应中断：{e}"))
+                error(
+                    "downloadInterrupted",
+                    format!(ui_text!("errors.downloadInterrupted"), e = e),
+                )
             } else {
                 e.into()
             }
@@ -197,14 +203,17 @@ fn stream(
         }
         received += n as u64;
         if received > size.unwrap_or(MAX_FILE) {
-            return Err(error("integrity", "模组内容超出预期大小"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.modExceedsExpectedSize"),
+            ));
         }
         output.write_all(&buf[..n])?;
         hashes.update(&buf[..n]);
         progress(received, size.unwrap_or(0));
     }
     if size.is_some_and(|n| n != received) {
-        return Err(error("integrity", "模组大小不匹配"));
+        return Err(error("integrity", ui_text!("errors.modSizeMismatch")));
     }
     hashes.verify(expected)
 }
@@ -259,7 +268,7 @@ fn retry_response(
     for attempt in 0..3 {
         files::cancelled(cancel)?;
         if stop.load(Ordering::Relaxed) {
-            return Err(error("partStopped", "分段已结束"));
+            return Err(error("partStopped", ui_text!("errors.segmentFinished")));
         }
         let mut delay = Duration::from_secs(1 << attempt);
         let failure = match request(range) {
@@ -275,7 +284,7 @@ fn retry_response(
                     } else {
                         "download"
                     },
-                    format!("下载来源返回 HTTP {code}"),
+                    format!(ui_text!("errors.downloadSourceReturnedHTTP"), code = code),
                 )
             }
             Err(e) if matches!(e.code.as_str(), "network" | "download") => e,
@@ -284,7 +293,10 @@ fn retry_response(
         if delay > Duration::from_secs(60) {
             return Err(error(
                 "retryLater",
-                format!("下载来源要求在 {} 秒后重试", delay.as_secs()),
+                format!(
+                    ui_text!("errors.sourceRequiresARetryAfterSeconds"),
+                    seconds = delay.as_secs()
+                ),
             ));
         }
         if attempt == 2 {
@@ -294,7 +306,7 @@ fn retry_response(
         while Instant::now() < end {
             files::cancelled(cancel)?;
             if stop.load(Ordering::Relaxed) {
-                return Err(error("partStopped", "分段已结束"));
+                return Err(error("partStopped", ui_text!("errors.segmentFinished")));
             }
             std::thread::sleep(
                 end.saturating_duration_since(Instant::now())
@@ -315,7 +327,10 @@ pub(crate) fn download(
 ) -> Result<()> {
     files::cancelled(cancel)?;
     if size.is_some_and(|n| n > MAX_FILE) {
-        return Err(error("packBudget", "模组超过下载预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.modExceedsDownloadLimit"),
+        ));
     }
     let mut complete = None;
     let pool = transfer.pool;
@@ -346,7 +361,7 @@ pub(crate) fn download(
                 }
             }
             416 => (),
-            _ => return Err(error("download", "分段探测请求失败")),
+            _ => return Err(error("download", ui_text!("errors.segmentProbeFailed"))),
         }
     }
     files::cancelled(cancel)?;
@@ -355,7 +370,10 @@ pub(crate) fn download(
         None => retry_response(request, None, cancel, &AtomicBool::new(false))?,
     };
     if response.status().as_u16() != 200 {
-        return Err(error("download", "来源没有返回完整文件"));
+        return Err(error(
+            "download",
+            ui_text!("errors.sourceDidNotReturnCompleteFile"),
+        ));
     }
     let mut out = create(target)?;
     let result = stream(
@@ -388,7 +406,12 @@ fn part(
     stop: &AtomicBool,
     mut report: impl FnMut(u64),
 ) -> Result<()> {
-    let invalid = || error("rangeUnsupported", "来源未返回一致的文件区间");
+    let invalid = || {
+        error(
+            "rangeUnsupported",
+            ui_text!("errors.inconsistentRangeResponse"),
+        )
+    };
     let len = range.end - range.start + 1;
     if response.status().as_u16() != 206
         || response
@@ -413,11 +436,14 @@ fn part(
     loop {
         files::cancelled(cancel)?;
         if stop.load(Ordering::Relaxed) {
-            return Err(error("partStopped", "分段已结束"));
+            return Err(error("partStopped", ui_text!("errors.segmentFinished")));
         }
-        let n = response
-            .read(&mut buf)
-            .map_err(|_| error("downloadInterrupted", "分段响应中断"))?;
+        let n = response.read(&mut buf).map_err(|_| {
+            error(
+                "downloadInterrupted",
+                ui_text!("errors.rangeResponseInterrupted"),
+            )
+        })?;
         if n == 0 {
             break;
         }
@@ -436,7 +462,10 @@ fn part(
         }
     }
     if done != len {
-        return Err(error("downloadInterrupted", "分段响应不完整"));
+        return Err(error(
+            "downloadInterrupted",
+            ui_text!("errors.incompleteRangeResponse"),
+        ));
     }
     Ok(())
 }
@@ -514,7 +543,10 @@ fn segmented(
             let mut done = 0;
             loop {
                 if failure.is_none() && started.elapsed() > Duration::from_secs(3600) {
-                    failure = Some(error("downloadInterrupted", "单文件下载超时"));
+                    failure = Some(error(
+                        "downloadInterrupted",
+                        ui_text!("errors.fileDownloadTimedOut"),
+                    ));
                     stop.store(true, Ordering::Relaxed);
                 }
                 while failure.is_none()
@@ -532,7 +564,12 @@ fn segmented(
                     let worker = &worker;
                     match std::thread::Builder::new().spawn_scoped(scope, move || {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(worker))
-                            .unwrap_or_else(|_| Err(error("internal", "分段工作线程异常退出")));
+                            .unwrap_or_else(|_| {
+                                Err(error(
+                                    "internal",
+                                    ui_text!("errors.segmentWorkerStoppedUnexpectedly"),
+                                ))
+                            });
                         drop(permit);
                         let _ = tx.send(Event::Finished(result));
                     }) {

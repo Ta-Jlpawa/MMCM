@@ -3,7 +3,7 @@ use crate::domain::*;
 use std::collections::BTreeSet;
 pub(crate) fn validate_name(name: &str) -> Result<()> {
     if name.trim().is_empty() || name.len() > 200 || name.chars().any(char::is_control) {
-        return Err(rule("请输入不超过 200 字节的有效名称"));
+        return Err(rule(ui_text!("errors.enterAValidNameUpTo200")));
     }
     Ok(())
 }
@@ -12,14 +12,14 @@ pub(crate) fn find_file<'a>(state: &'a LibraryCatalog, id: &str) -> Result<&'a L
         .files
         .iter()
         .find(|f| f.id == id)
-        .ok_or_else(|| rule("库文件不存在"))
+        .ok_or_else(|| rule(ui_text!("errors.libraryFileNotFound")))
 }
 pub(crate) fn find_group<'a>(state: &'a LibraryCatalog, id: &str) -> Result<&'a ModGroup> {
     state
         .groups
         .iter()
         .find(|g| g.id == id)
-        .ok_or_else(|| rule("Mod 组不存在"))
+        .ok_or_else(|| rule(ui_text!("errors.modGroupNotFound")))
 }
 pub(crate) fn find_instance<'a>(
     state: &'a LibraryCatalog,
@@ -29,7 +29,7 @@ pub(crate) fn find_instance<'a>(
         .instances
         .iter()
         .find(|g| g.id == id)
-        .ok_or_else(|| rule("实例不存在"))
+        .ok_or_else(|| rule(ui_text!("errors.instanceNotFound")))
 }
 pub(crate) fn ids(mods: &[ModDeclaration]) -> BTreeSet<String> {
     mods.iter()
@@ -56,26 +56,31 @@ pub(crate) fn validate_group(
     let mut files = BTreeSet::new();
     for e in &group.entries {
         if !files.insert(&e.file_id) {
-            issues.push(format!("{}：同一文件重复加入", group.name));
+            issues.push(format!(ui_text!("errors.duplicateFile"), name = group.name));
         }
         match find_file(state, &e.file_id) {
             Ok(f) => {
                 if require_files && f.missing {
                     issues.push(format!(
-                        "{}：失效项 {} 必须修复或移除（包括禁用项）",
-                        group.name, f.name
+                        ui_text!("errors.repairOrRemoveMissingEntryEvenIf"),
+                        group = group.name,
+                        name = f.name
                     ));
                 }
                 for id in ids(&f.mods) {
                     if !seen.insert(id.clone()) {
                         issues.push(format!(
-                            "{}：模组 ID {id} 存在多个文件，请明确替换或移除",
-                            group.name
+                            ui_text!("errors.multipleFilesForModIDReplaceOr"),
+                            name = group.name,
+                            id = id
                         ));
                     }
                 }
             }
-            Err(_) => issues.push(format!("{}：库引用失效", group.name)),
+            Err(_) => issues.push(format!(
+                ui_text!("errors.brokenLibraryReference"),
+                group = group.name
+            )),
         }
     }
 }
@@ -120,10 +125,12 @@ pub(crate) fn version_key(mods: &[ModDeclaration]) -> Option<String> {
 pub(crate) fn validate_group_environment(group: &ModGroup, required: bool) -> Result<()> {
     let version = group.minecraft_version.as_deref().unwrap_or("").trim();
     if required && (!group.loader.supports_mods() || version.is_empty()) {
-        return Err(rule("新建 Mod 组必须声明加载器和 MC 版本"));
+        return Err(rule(ui_text!("errors.newGroupsRequireALoaderAndMinecraft")));
     }
     if version.len() > 128 || version.chars().any(char::is_control) {
-        return Err(rule("MC 版本格式无效或过长"));
+        return Err(rule(ui_text!(
+            "errors.invalidOrExcessivelyLongMinecraftVersion"
+        )));
     }
     Ok(())
 }

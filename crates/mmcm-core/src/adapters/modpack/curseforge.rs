@@ -4,20 +4,29 @@ pub fn parse(v: &Value) -> Result<(PackDefinition, String)> {
     if v.get("manifestType").and_then(Value::as_str) != Some("minecraftModpack")
         || v.get("manifestVersion").and_then(Value::as_u64) != Some(1)
     {
-        return Err(error("unsupportedPack", "不支持的 CurseForge 整合包格式"));
+        return Err(error(
+            "unsupportedPack",
+            ui_text!("errors.unsupportedCurseForgeModpackFormat"),
+        ));
     }
-    let mc = v
-        .get("minecraft")
-        .ok_or_else(|| error("invalidPack", "缺少 Minecraft 环境"))?;
+    let mc = v.get("minecraft").ok_or_else(|| {
+        error(
+            "invalidPack",
+            ui_text!("errors.missingMinecraftEnvironment"),
+        )
+    })?;
     let loaders = array(mc, "modLoaders")?;
     if loaders.len() != 1 {
         return Err(error(
             "unsupportedEnvironment",
-            "首版需要且仅支持一个主加载器",
+            ui_text!("errors.exactlyOnePrimaryLoaderIsRequired"),
         ));
     }
     if loaders[0].get("primary").and_then(Value::as_bool) != Some(true) {
-        return Err(error("invalidPack", "未声明主加载器"));
+        return Err(error(
+            "invalidPack",
+            ui_text!("errors.noPrimaryLoaderSpecified"),
+        ));
     }
     let id = string(&loaders[0], "id")?;
     let (kind, version) = if let Some(v) = id.strip_prefix("fabric-") {
@@ -27,7 +36,10 @@ pub fn parse(v: &Value) -> Result<(PackDefinition, String)> {
     } else if let Some(v) = id.strip_prefix("neoforge-") {
         (LoaderKind::NeoForge, v)
     } else {
-        return Err(error("unsupportedEnvironment", "不支持的加载器"));
+        return Err(error(
+            "unsupportedEnvironment",
+            ui_text!("errors.unsupportedLoader"),
+        ));
     };
     let environment = environment(string(mc, "version")?, kind, version)?;
     let overrides = relative(string(v, "overrides")?)?;
@@ -38,19 +50,22 @@ pub fn parse(v: &Value) -> Result<(PackDefinition, String)> {
             .get("projectID")
             .and_then(Value::as_u64)
             .filter(|n| *n > 0 && *n <= u32::MAX as u64)
-            .ok_or_else(|| error("invalidPack", "项目 ID 无效"))?;
+            .ok_or_else(|| error("invalidPack", ui_text!("errors.invalidProjectIDDetail")))?;
         let file = f
             .get("fileID")
             .and_then(Value::as_u64)
             .filter(|n| *n > 0 && *n <= u32::MAX as u64)
-            .ok_or_else(|| error("invalidPack", "文件 ID 无效"))?;
+            .ok_or_else(|| error("invalidPack", ui_text!("errors.invalidFileIDDetail")))?;
         if !seen.insert((project, file)) {
-            return Err(error("packCollision", "重复的平台文件引用"));
+            return Err(error(
+                "packCollision",
+                ui_text!("errors.duplicatePlatformReference"),
+            ));
         }
         let required = f
             .get("required")
             .and_then(Value::as_bool)
-            .ok_or_else(|| error("invalidPack", "required 必须是布尔值"))?;
+            .ok_or_else(|| error("invalidPack", ui_text!("errors.requiredMustBeBoolean")))?;
         files.push(PackFile {
             id: format!("curseforge:{project}:{file}"),
             path: String::new(),
@@ -86,7 +101,12 @@ pub fn write(p: &PackDefinition) -> Result<Value> {
         LoaderKind::Fabric => "fabric",
         LoaderKind::Forge => "forge",
         LoaderKind::NeoForge => "neoforge",
-        _ => return Err(error("unsupportedEnvironment", "不支持的加载器")),
+        _ => {
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unsupportedLoader"),
+            ));
+        }
     };
     let mut files = vec![];
     for f in &p.files {
@@ -94,16 +114,15 @@ pub fn write(p: &PackDefinition) -> Result<Value> {
             PackFileSource::Platform { reference }
                 if reference.platform == ModPlatform::Curseforge =>
             {
-                let project = reference
-                    .project_id
-                    .parse::<u32>()
-                    .map_err(|_| error("packReference", "项目 ID 无效"))?;
+                let project = reference.project_id.parse::<u32>().map_err(|_| {
+                    error("packReference", ui_text!("errors.invalidProjectIDDetail"))
+                })?;
                 let file = reference
                     .file_id
                     .parse::<u32>()
-                    .map_err(|_| error("packReference", "文件 ID 无效"))?;
+                    .map_err(|_| error("packReference", ui_text!("errors.invalidFileIDDetail")))?;
                 if project == 0 || file == 0 {
-                    return Err(error("packReference", "平台 ID 无效"));
+                    return Err(error("packReference", ui_text!("errors.invalidPlatformID")));
                 }
                 files.push(json!({"projectID":project,"fileID":file,"required":f.required}));
             }
@@ -111,7 +130,7 @@ pub fn write(p: &PackDefinition) -> Result<Value> {
             _ => {
                 return Err(error(
                     "packReference",
-                    "CurseForge 清单只能保存 CurseForge 固定文件引用",
+                    ui_text!("errors.curseforgeManifestsOnlySupportPinnedCurseForgeFiles"),
                 ));
             }
         }

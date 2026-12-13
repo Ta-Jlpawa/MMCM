@@ -35,7 +35,7 @@ impl LibraryService {
         {
             return Err(CommandError::new(
                 "stalePlan",
-                "准备期间记录或目标目录发生变化，请重新选择",
+                ui_text!("errors.recordOrDestinationChangedSelectAgain"),
             )
             .into());
         }
@@ -46,19 +46,29 @@ impl LibraryService {
                 .insert(source.path.clone(), Some(source.file.sha256.clone()));
             capture_root(
                 &mut plan,
-                source.path.parent().ok_or_else(|| rule("来源目录无效"))?,
+                source
+                    .path
+                    .parent()
+                    .ok_or_else(|| rule(ui_text!("errors.invalidSourceFolder")))?,
             )?;
         }
         let mut sources = Vec::new();
         for source in request.desired {
             if hash_if_exists(&source.path)?.as_deref() != Some(&source.file.sha256) {
-                return Err(CommandError::new("sourceChanged", "准备后的来源文件已变化").into());
+                return Err(CommandError::new(
+                    "sourceChanged",
+                    ui_text!("errors.sourceChangedAfterPreparation"),
+                )
+                .into());
             }
             plan.checks
                 .insert(source.path.clone(), Some(source.file.sha256.clone()));
             capture_root(
                 &mut plan,
-                source.path.parent().ok_or_else(|| rule("来源路径无效"))?,
+                source
+                    .path
+                    .parent()
+                    .ok_or_else(|| rule(ui_text!("errors.invalidSourcePath")))?,
             )?;
             sources.push((source.file, source.enabled, source.path));
         }
@@ -68,7 +78,7 @@ impl LibraryService {
         if replaces {
             plan.preview
                 .notices
-                .push("目标现有文件或启用状态将改变，请核对最终操作预览".into());
+                .push(ui_text!("errors.destinationFilesOrEnabledStatesWillChange").into());
         }
         plan.preview.compatibility.extend(request.compatibility);
         plan.preview.notices.extend(request.warnings);
@@ -76,12 +86,13 @@ impl LibraryService {
         plan.preview.excluded = request
             .skipped
             .into_iter()
-            .map(|n| format!("跳过：{n}"))
+            .map(|n| format!(ui_text!("errors.skipped"), n = n))
             .collect();
         if !plan.changes.is_empty() {
             plan.next.recent_appends.insert(
                 target.id,
                 AppendRecord {
+                    messages: crate::domain::UiMessage::list(&plan.preview.compatibility),
                     migration: None,
                     id: plan.preview.id.clone(),
                     completed_at: crate::application::online_store::now(),

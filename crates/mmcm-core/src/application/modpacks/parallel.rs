@@ -43,11 +43,12 @@ pub(super) fn map<T: Sync, R: Send>(
         }
         let mut results = worker();
         for thread in threads {
-            results.extend(
-                thread
-                    .join()
-                    .map_err(|_| error("internal", "整合包下载线程异常退出"))?,
-            );
+            results.extend(thread.join().map_err(|_| {
+                error(
+                    "internal",
+                    ui_text!("errors.modpackDownloadWorkerStoppedUnexpectedly"),
+                )
+            })?);
         }
         files::cancelled(cancel)?;
         results.sort_unstable_by_key(|(index, _)| *index);

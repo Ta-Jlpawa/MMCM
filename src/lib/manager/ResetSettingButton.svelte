@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { tooltip } from "../components/tooltip";
   let {
     label,
@@ -10,8 +11,8 @@
 <button
   type="button"
   class="reset-setting"
-  aria-label={`恢复${label}默认值`}
-  use:tooltip={`恢复${label}默认值`}
+  aria-label={tr("common.resetToDefault", { name: label })}
+  use:tooltip={tr("common.resetToDefault", { name: label })}
   {disabled}
   onclick={() => onreset()}
 >

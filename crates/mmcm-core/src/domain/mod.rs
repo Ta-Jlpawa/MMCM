@@ -26,6 +26,8 @@ pub struct BootstrapInfo {
     pub pending_operations: u32,
 }
 
+mod messages;
+pub use messages::*;
 mod commands;
 pub use commands::*;
 

@@ -27,6 +27,7 @@ mod online;
 use library::*;
 use migration::*;
 use online::*;
+mod language;
 pub mod runtime_policy;
 
 static EXIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -68,6 +69,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(migration)
         .invoke_handler(tauri::generate_handler![
             bootstrap_info,
+            language::language_catalog,
+            language::language_resource,
+            language::language_save,
             config_editor,
             pack_pick,
             pack_inspect,
@@ -226,10 +230,13 @@ pub fn report_startup_error(error: &(dyn std::error::Error + 'static)) {
                 Shell::ShellExecuteW,
                 WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_YESNO, MessageBoxW, SW_SHOWNORMAL},
             };
-            let title: Vec<u16> = "MMCM 运行时要求\0".encode_utf16().collect();
-            let message: Vec<u16> = format!(
-                "{runtime}\n\n标准版使用系统 WebView2，不会自动安装。独立运行时版尚未提供。\n是否打开微软官方运行时下载页面？\0"
-            ).encode_utf16().collect();
+            let title: Vec<u16> =
+                format!("{}\0", language::text("startup.mmcmRuntimeRequirements"))
+                    .encode_utf16()
+                    .collect();
+            let body = language::text("startup.runtimePrompt")
+                .replace("{runtime}", &language::diagnostic(&runtime.to_string()));
+            let message: Vec<u16> = format!("{body}\0").encode_utf16().collect();
             // 仅在用户点击“是”后打开官方页面，不调用安装器。
             unsafe {
                 if MessageBoxW(
@@ -275,7 +282,10 @@ pub fn show_startup_error(message: &str) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-        let title: Vec<u16> = "MMCM 启动失败\0".encode_utf16().collect();
+        let title: Vec<u16> = format!("{}\0", language::text("startup.mmcmStartupFailed"))
+            .encode_utf16()
+            .collect();
+        let message = language::diagnostic(message);
         let message: Vec<u16> = format!("{message}\0").encode_utf16().collect();
         // 字符串以空字符结尾，指针在系统调用期间保持有效。
         unsafe {

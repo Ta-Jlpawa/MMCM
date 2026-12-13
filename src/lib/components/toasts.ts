@@ -1,7 +1,8 @@
 import { writable } from "svelte/store";
 
+export type ToastText = string | (() => string);
 export type ToastTone = "success" | "info" | "warning" | "error";
-export const toasts = writable<{ id: number; text: string; tone: ToastTone }[]>(
+export const toasts = writable<{ id: number; text: ToastText; tone: ToastTone }[]>(
   [],
 );
 let serial = 0;
@@ -11,10 +12,11 @@ export function dismissToast(id: number) {
   timers.delete(id);
   toasts.update((items) => items.filter((item) => item.id !== id));
 }
-export function notify(text: string, tone: ToastTone = "success") {
+export function notify(text: ToastText, tone: ToastTone = "success") {
   const id = ++serial;
+  const initial = typeof text === "function" ? text() : text;
   toasts.update(items => {
-    const next = items.filter(item => item.text !== text || item.tone !== tone).slice(-2);
+    const next = items.filter(item => (typeof item.text === "function" ? item.text() : item.text) !== initial || item.tone !== tone).slice(-2);
     for (const item of items) {
       if (next.includes(item)) continue;
       clearTimeout(timers.get(item.id));
@@ -24,7 +26,7 @@ export function notify(text: string, tone: ToastTone = "success") {
   });
   timers.set(
     id,
-    setTimeout(() => dismissToast(id), text.length > 80 || text.includes("\n") ? 15000 : 5000),
+    setTimeout(() => dismissToast(id), initial.length > 80 || initial.includes("\n") ? 15000 : 5000),
   );
   return id;
 }

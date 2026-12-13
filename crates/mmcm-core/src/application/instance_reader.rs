@@ -46,7 +46,10 @@ impl InstanceReader {
     ) -> Result<Vec<InstanceFile>> {
         let id = &instance.id;
         let mut index = FileIndex::open(self.paths.data_root());
-        let mut caches = self.caches.lock().map_err(|_| rule("实例缓存不可用"))?;
+        let mut caches = self
+            .caches
+            .lock()
+            .map_err(|_| rule(ui_text!("errors.instanceCacheUnavailable")))?;
         // 未变文件复用持久化索引，实际修改对象在事务中独立校验。
         if caches.files.len() >= 4 && !caches.files.contains_key(id) {
             let oldest = caches.recent.remove(0);
@@ -62,7 +65,10 @@ impl InstanceReader {
         Ok(files)
     }
     pub fn cached_sources(&self, hashes: &BTreeSet<String>) -> Result<HashMap<String, PathBuf>> {
-        let caches = self.caches.lock().map_err(|_| rule("实例缓存不可用"))?;
+        let caches = self
+            .caches
+            .lock()
+            .map_err(|_| rule(ui_text!("errors.instanceCacheUnavailable")))?;
         Ok(caches
             .files
             .values()
@@ -81,7 +87,7 @@ struct CachedInstanceFile {
 pub(crate) fn read_jar(path: &Path) -> Result<(String, Vec<ModDeclaration>, Vec<String>)> {
     let file = scan::open_read(path)?;
     if file.metadata()?.len() > binary_files::MAX_JAR_BYTES {
-        return Err(rule("JAR 超过读取预算"));
+        return Err(rule(ui_text!("errors.jarExceedsReadLimit")));
     }
     let (hash, _) = binary_files::hash_file(path)?;
     let (mods, issues) = mod_metadata::read_direct(file, &hash, &AtomicBool::new(false));
@@ -124,11 +130,11 @@ pub(crate) fn instance_paths(instance: &ManagedInstance) -> Result<InstancePaths
                 continue;
             }
             if inventory.files.len() >= 10000 {
-                return Err(rule("实例模组超过扫描预算"));
+                return Err(rule(ui_text!("errors.instanceModsExceedScanLimit")));
             }
             let metadata = fs::symlink_metadata(e.path())?;
             if !metadata.is_file() || metadata.file_type().is_symlink() {
-                return Err(rule("模组路径不是普通文件"));
+                return Err(rule(ui_text!("errors.modPathIsNotARegularFile")));
             }
             inventory.files.push((
                 e.path(),

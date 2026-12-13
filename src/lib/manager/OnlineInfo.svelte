@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, format } from "../i18n";
   import {
     fileInformation,
     loadOnlineInformation,
@@ -14,10 +15,10 @@
 
 {#if info?.display}
   <div class="online-info">
-    <strong>{info.display.name || "模组信息"}</strong>
-    <p>版本：{info.display.version || "未知"}</p>
-    <p>MC 版本：{info.display.minecraft.join("、") || "未声明"}</p>
-    <p>加载器：{info.display.loaders.join("、") || "未知"}</p>
+    <strong>{info.display.name || tr("online.modInfo")}</strong>
+    <p>{tr("online.version", { version: info.display.version || tr("common.unknown") })}</p>
+    <p>{tr("common.mcVersionLabel", { version: format().list.format(info.display.minecraft) || tr("common.notSpecified") })}</p>
+    <p>{tr("online.loader", { loader: format().list.format(info.display.loaders) || tr("common.unknown") })}</p>
     {#if info.display.description}<p>{info.display.description}</p>{/if}
   </div>
 {/if}

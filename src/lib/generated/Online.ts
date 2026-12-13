@@ -2,7 +2,7 @@
 
 import type { InstanceEnvironment, ModDeclaration, LoaderKind } from './Instances';
 import type { LibraryPreview, LibraryOutcome } from './Library';
-import type { OnlineState, OnlineItemState, AppendStrategy, CommandError } from './Commands';
+import type { UiMessage, OnlineState, OnlineItemState, AppendStrategy, CommandError } from './Commands';
 
 export type ModPlatform = "modrinth" | "curseforge";
 
@@ -38,9 +38,9 @@ export type OnlineCandidate = { platform: ModPlatform | null, id: string, name: 
 
 export type OnlineItem = { error: CommandError | null, id: string, name: string, sha256: string, mods: Array<ModDeclaration>, enabled: boolean, dependency: boolean, status: OnlineItemState, message: string, info: FileOnlineInfo | null, projects: Array<OnlineProject>, candidates: Array<OnlineCandidate>, selected: string | null, };
 
-export type OnlineTask = { informationHashes: Array<string>, id: string, revision: number, kind: string, state: OnlineState, phase: string, targetName: string | null, environment: InstanceEnvironment | null, items: Array<OnlineItem>, warnings: Array<string>, processed: number, total: number, downloaded: number, downloadTotal: number, downloadsCompleted: number, downloadsTotal: number, error: CommandError | null, preview: LibraryPreview | null, outcome: LibraryOutcome | null, };
+export type OnlineTask = { ui?: UiMessage, informationHashes: Array<string>, id: string, revision: number, kind: string, state: OnlineState, phase: string, targetName: string | null, environment: InstanceEnvironment | null, items: Array<OnlineItem>, warnings: Array<string>, processed: number, total: number, downloaded: number, downloadTotal: number, downloadsCompleted: number, downloadsTotal: number, error: CommandError | null, preview: LibraryPreview | null, outcome: LibraryOutcome | null, };
 
-export type OnlineProgress = { id: string, revision: number, state: OnlineState, phase: string, processed: number, total: number, downloaded: number, downloadTotal: number, downloadsCompleted: number, downloadsTotal: number, };
+export type OnlineProgress = { ui?: UiMessage, id: string, revision: number, state: OnlineState, phase: string, processed: number, total: number, downloaded: number, downloadTotal: number, downloadsCompleted: number, downloadsTotal: number, };
 
 export type OnlineRequest = { "kind": "groupAppend", targetId: string, groupId: string, } | { "kind": "libraryAppend", targetId: string, fileIds: Array<string>, } | { "kind": "enrich", instanceId: string | null, files: Array<string>, refresh: boolean, } | { "kind": "copy", sourceId: string, targetId: string, paths: Array<string>, };
 

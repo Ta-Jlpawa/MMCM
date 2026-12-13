@@ -30,11 +30,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RESOLVE_PHASE: &str = "解析固定平台文件";
-const ACQUIRE_PHASE: &str = "获取整合包指定文件";
-const COMMIT_PHASE: &str = "发布并登记实例";
-const ENVIRONMENT_IMPACT: &str =
-    "环境补齐前，启动器可能无法启动实例，或游戏可能缺少音效、纹理等原版资源。";
+const RESOLVE_PHASE: &str = ui_text!("progress.resolvingPinnedPlatformFiles");
+const ACQUIRE_PHASE: &str = ui_text!("progress.gettingModpackFiles");
+const COMMIT_PHASE: &str = ui_text!("progress.publishingAndRegisteringInstance");
+const ENVIRONMENT_IMPACT: &str = ui_text!("errors.untilSetupIsCompleteTheInstanceMay");
 
 struct ImportEnvironment {
     installer: EnvironmentInstaller,
@@ -80,20 +79,29 @@ pub(super) fn execute(
         settings,
     } = options
     else {
-        return Err(error("invalidState", "需要导入选项"));
+        return Err(error(
+            "invalidState",
+            ui_text!("errors.importOptionsRequired"),
+        ));
     };
     if optional_ids
         .iter()
         .any(|id| !pack.files.iter().any(|f| &f.id == id && !f.required))
     {
-        return Err(error("invalidEntry", "可选条目已变化"));
+        return Err(error(
+            "invalidEntry",
+            ui_text!("errors.optionalEntriesChanged"),
+        ));
     }
     let selected: BTreeSet<_> = optional_ids.into_iter().collect();
     pack.files
         .retain(|f| f.required || selected.contains(&f.id));
-    job.phase(PackState::Acquiring, "校验整合包来源");
+    job.phase(
+        PackState::Acquiring,
+        ui_text!("progress.verifyingModpackSource"),
+    );
     let (input, hash) = archive.verify(&job.cancel, |n, total| {
-        job.progress("校验整合包来源", n, total)
+        job.progress(ui_text!("progress.verifyingModpackSource"), n, total)
     })?;
     pack.archive_sha256 = hash;
     let cache = CacheAttempt::open(service.library.data_paths().data_root());
@@ -101,9 +109,10 @@ pub(super) fn execute(
     service.http = service.http.with_import_settings(settings);
     match &cache {
         Ok(attempt) => service.http = service.http.with_recent(attempt.cache()),
-        Err(failure) => pack
-            .warnings
-            .push(format!("本次无法使用整合包缓存。{}", failure.message)),
+        Err(failure) => pack.warnings.push(format!(
+            ui_text!("errors.modpackCacheUnavailableThisTime"),
+            reason = failure.message
+        )),
     }
     let mut result = (|| {
         let target = ImportTarget::prepare(
@@ -127,9 +136,10 @@ pub(super) fn execute(
     if let (Ok(attempt), Err(failure)) = (cache, &mut result)
         && let Err(cache_error) = attempt.publish()
     {
-        failure
-            .message
-            .push_str(&format!("\n未能更新本次导入缓存。{}", cache_error.message));
+        failure.message.push_str(&format!(
+            ui_text!("errors.ncouldNotUpdateImportCache"),
+            reason = cache_error.message
+        ));
     }
     result
 }
@@ -170,7 +180,10 @@ fn run(
             .next()
             .is_some_and(|v| v.to_lowercase() == entry_name)
     }) {
-        return Err(error("packReservedPath", "整合包试图写入实例版本入口"));
+        return Err(error(
+            "packReservedPath",
+            ui_text!("errors.modpackAttemptedToWriteInstanceVersionEntry"),
+        ));
     }
     job.plan_downloads(
         files
@@ -217,7 +230,7 @@ fn run(
                 )? {
                     match &part {
                         Part::File(path) => job.omit_download(path),
-                        Part::Java => job.omit_download("受管 Java"),
+                        Part::Java => job.omit_download(ui_text!("errors.managedJava")),
                         _ => {}
                     }
                     environment.recovery.ignore(part);
@@ -227,18 +240,19 @@ fn run(
                 let mut installed = result?;
                 if environment.recovery.incomplete() {
                     installed.complete = false;
-                    installed
-                        .warnings
-                        .push("已跳过受影响的环境安装。请按环境安装说明补装。".into());
+                    installed.warnings.push(
+                        ui_text!("errors.affectedSetupSkippedFollowTheInstallationInstructions")
+                            .into(),
+                    );
                 }
                 for warning in &installed.warnings {
                     ImportIssue {
-                        phase: "检查环境安装结果".into(),
+                        phase: ui_text!("progress.checkingInstalledEnvironment").into(),
                         path: None,
                         code: "environmentIncomplete".into(),
                         detail: warning.clone(),
                         possible_consequences: ENVIRONMENT_IMPACT,
-                        action: "需要补装",
+                        action: ui_text!("backend.incompleteSetup"),
                     }
                     .record(&mut issues);
                 }
@@ -246,13 +260,16 @@ fn run(
             }
         }
     };
-    job.phase(PackState::Acquiring, "展开包内文件");
+    job.phase(
+        PackState::Acquiring,
+        ui_text!("progress.extractingPackFiles"),
+    );
     archive::extract_entries(
         archive,
         &files,
         &target.instance(),
         &job.cancel,
-        &mut |n, t| job.progress("展开包内文件", n, t),
+        &mut |n, t| job.progress(ui_text!("progress.extractingPackFiles"), n, t),
     )?;
     acquire(
         service,
@@ -313,9 +330,12 @@ fn run(
                     target,
                     &service.http,
                 )? {
-                    let path = part
-                        .path()
-                        .ok_or_else(|| error("internal", "无法定位冲突的共享文件"))?;
+                    let path = part.path().ok_or_else(|| {
+                        error(
+                            "internal",
+                            ui_text!("errors.cannotLocateConflictingSharedFile"),
+                        )
+                    })?;
                     installed.shared.retain(|(relative, _, _)| relative != path);
                     if installed
                         .asset_index_override
@@ -327,7 +347,8 @@ fn run(
                     }
                     installed.complete = false;
                     installed.warnings.push(format!(
-                        "已跳过受影响的环境文件 {path}。请按环境安装说明补装。"
+                        ui_text!("errors.skippedEnvironmentFileFollowSetupInstructionsTo"),
+                        path = path
                     ));
                 }
             }
@@ -357,7 +378,10 @@ fn install_environment(
 ) -> Result<InstalledEnvironment> {
     let installer = &operation.installer;
     let recovery = &operation.recovery;
-    job.phase(PackState::Installing, "读取官方环境描述");
+    job.phase(
+        PackState::Installing,
+        ui_text!("progress.readingOfficialMetadata"),
+    );
     recovery.stage(Part::Description);
     if operation.description.is_none() && !recovery.skips(&Part::Description) {
         operation.description = if settings.auto_install_minecraft || settings.auto_download_java {
@@ -373,7 +397,10 @@ fn install_environment(
         http: installer.http.clone(),
         data: service.library.data_paths().data_root().to_owned(),
     };
-    job.phase(PackState::Installing, "检查 Java 运行时");
+    job.phase(
+        PackState::Installing,
+        ui_text!("progress.checkingJavaRuntime"),
+    );
     recovery.stage(Part::Java);
     let explicit = java_selection
         .filter(|_| !recovery.skips(&Part::Java))
@@ -401,11 +428,17 @@ fn install_environment(
             offer: offer.public.clone(),
         })? {
             PackDecision::DownloadJava => {
-                job.phase(PackState::Installing, "安装受管 Java");
+                job.phase(
+                    PackState::Installing,
+                    ui_text!("progress.installingManagedJava"),
+                );
                 path = Some(java.install_for_import(&offer, target.work(), job)?);
             }
             PackDecision::UseJava { selection } => {
-                job.phase(PackState::Installing, "检查已选 Java 运行时");
+                job.phase(
+                    PackState::Installing,
+                    ui_text!("progress.checkingSelectedJavaRuntime"),
+                );
                 let selected = service.selected_path(&selection, PackPicker::Java)?;
                 path = java.find(major, Some(&selected), target.work(), &job.cancel)?;
             }
@@ -414,11 +447,19 @@ fn install_environment(
                 operation.skipped_java = true;
                 break;
             }
-            _ => return Err(error("invalidDecision", "运行时选择无效")),
+            _ => {
+                return Err(error(
+                    "invalidDecision",
+                    ui_text!("errors.invalidRuntimeSelection"),
+                ));
+            }
         }
     }
 
-    job.phase(PackState::Installing, "安装游戏环境");
+    job.phase(
+        PackState::Installing,
+        ui_text!("progress.installingGameEnvironment"),
+    );
     let mut installed = installer.install_with_repairs(
         description,
         InstallPolicy {
@@ -443,13 +484,14 @@ fn install_environment(
         && let Some(description) = description
     {
         let reason = if skipped_java {
-            "已跳过 Java 下载"
+            ui_text!("errors.javaDownloadSkipped")
         } else {
-            "自动下载 Java 已关闭"
+            ui_text!("errors.automaticJavaDownloadsDisabled")
         };
         installed.warnings.push(format!(
-            "未找到 Java {} x64，{reason}，请自行准备所需运行时。",
-            description.java_major,
+            ui_text!("errors.javaX64NotFoundInstallTheRequired"),
+            version = description.java_major,
+            reason = reason
         ));
     }
     Ok(installed)
@@ -535,7 +577,12 @@ fn resolve(
             PackDecision::Files { skip_ids, .. } => {
                 skipped.extend(missing.into_iter().filter(|m| skip_ids.contains(&m.id)))
             }
-            _ => return Err(error("invalidDecision", "无效的文件处理选择")),
+            _ => {
+                return Err(error(
+                    "invalidDecision",
+                    ui_text!("errors.invalidFileDecision"),
+                ));
+            }
         }
     }
 }
@@ -693,7 +740,12 @@ fn acquire(
                         .insert(id, service.selected_path(&handle, PackPicker::Replacement)?);
                 }
             }
-            _ => return Err(error("invalidDecision", "无效的文件处理选择")),
+            _ => {
+                return Err(error(
+                    "invalidDecision",
+                    ui_text!("errors.invalidFileDecision"),
+                ));
+            }
         }
     }
 }
@@ -743,14 +795,14 @@ fn proof(file: &PackFile, remote: &RemoteMap) -> Result<(PackHashes, String)> {
                 hashes
                     .sha512
                     .as_ref()
-                    .ok_or_else(|| error("integrity", "缺少 SHA-512"))?
+                    .ok_or_else(|| error("integrity", ui_text!("errors.missingSHA512")))?
             ),
         )),
         PackFileSource::Platform { .. } => {
             let h = remote
                 .get(&file.id)
                 .and_then(|resolution| resolution.file.as_ref())
-                .ok_or_else(|| error("stalePlan", "缺少固定文件元数据"))?
+                .ok_or_else(|| error("stalePlan", ui_text!("errors.missingPinnedFileMetadata")))?
                 .digest()
                 .value
                 .to_lowercase();
@@ -762,7 +814,10 @@ fn proof(file: &PackFile, remote: &RemoteMap) -> Result<(PackHashes, String)> {
                 format!("sha1-{h}"),
             ))
         }
-        _ => Err(error("invalidEntry", "内嵌文件无需下载")),
+        _ => Err(error(
+            "invalidEntry",
+            ui_text!("errors.embeddedFileRequiresNoDownload"),
+        )),
     }
 }
 fn missing_mod(
@@ -793,6 +848,7 @@ fn missing_mod(
 }
 fn context(id: &str, mut e: CommandError) -> CommandError {
     e.message = format!("{id} · {}", e.message);
+    e.ui = crate::domain::UiMessage::describe(&e.message);
     e
 }
 fn handle_environment_issue(
@@ -812,25 +868,41 @@ fn handle_environment_issue(
             issue: displayed.clone(),
             repairable: repair.is_some(),
         })? {
-            PackDecision::Retry => break (false, "重试", issue.message.clone()),
+            PackDecision::Retry => {
+                break (false, ui_text!("progress.retrying"), issue.message.clone());
+            }
             PackDecision::SkipEnvironment => {
-                break (true, "跳过受影响的环境安装", issue.message.clone());
+                break (
+                    true,
+                    ui_text!("progress.skippingAffectedSetup"),
+                    issue.message.clone(),
+                );
             }
             PackDecision::RepairEnvironment if let Some(offer) = &repair => {
-                job.phase(PackState::Installing, "修复共享环境文件");
+                job.phase(
+                    PackState::Installing,
+                    ui_text!("progress.repairingSharedEnvironmentFile"),
+                );
                 match target.repair_environment(offer, http, job) {
                     Ok(Some(backup)) => {
                         break (
                             false,
-                            "已修复",
-                            format!("{}。原文件已备份到 {}。", issue.message, backup.display()),
+                            ui_text!("backend.repaired"),
+                            format!(
+                                ui_text!("errors.originalBackedUpTo"),
+                                message = issue.message,
+                                path = backup.display()
+                            ),
                         );
                     }
                     Ok(None) => {
                         break (
                             false,
-                            "重新检查",
-                            format!("{}。原冲突已解除，重新安装环境。", issue.message),
+                            ui_text!("progress.rechecking"),
+                            format!(
+                                ui_text!("errors.conflictResolvedReinstallingEnvironment"),
+                                message = issue.message
+                            ),
                         );
                     }
                     Err(failure)
@@ -839,15 +911,19 @@ fn handle_environment_issue(
                         return Err(failure);
                     }
                     Err(failure) => {
-                        displayed.message =
-                            format!("{}\n修复失败。{}", issue.message, failure.message);
+                        displayed.message = format!(
+                            ui_text!("errors.nrepairFailed"),
+                            message = issue.message,
+                            reason = failure.message
+                        );
+                        displayed.ui = crate::domain::UiMessage::describe(&displayed.message);
                         ImportIssue {
-                            phase: "修复共享环境文件".into(),
+                            phase: ui_text!("progress.repairingSharedEnvironmentFile").into(),
                             path: path.clone(),
                             code: failure.code.clone(),
                             detail: failure.message,
                             possible_consequences: part.impact(),
-                            action: "修复失败",
+                            action: ui_text!("errors.repairFailed"),
                         }
                         .record(issues);
                         if matches!(failure.code.as_str(), "sourceChanged" | "stalePlan") {
@@ -856,7 +932,12 @@ fn handle_environment_issue(
                     }
                 }
             }
-            _ => return Err(error("invalidDecision", "无效的环境安装选择")),
+            _ => {
+                return Err(error(
+                    "invalidDecision",
+                    ui_text!("errors.invalidSetupDecision"),
+                ));
+            }
         }
     };
     ImportIssue {
@@ -890,18 +971,20 @@ fn handle_file_issues(
             path: None,
             code: failure.code,
             detail: failure.message,
-            possible_consequences: "文件未补齐时，导入无法完成。",
-            action: "继续处理",
+            possible_consequences: ui_text!("errors.importRequiresAllMissingFilesToBe"),
+            action: ui_text!("progress.continue"),
         }
         .record(issues);
     }
     for file in missing {
         let action = match &decision {
-            PackDecision::Files { skip_ids, .. } if skip_ids.contains(&file.id) => "跳过文件",
-            PackDecision::Files { replacements, .. } if replacements.contains_key(&file.id) => {
-                "使用本地文件"
+            PackDecision::Files { skip_ids, .. } if skip_ids.contains(&file.id) => {
+                ui_text!("progress.skipFile")
             }
-            _ => "重试",
+            PackDecision::Files { replacements, .. } if replacements.contains_key(&file.id) => {
+                ui_text!("progress.useLocalFile")
+            }
+            _ => ui_text!("progress.retrying"),
         };
         ImportIssue {
             phase: phase.into(),
@@ -909,9 +992,9 @@ fn handle_file_issues(
             code: file.reason_code.clone(),
             detail: file.reason.clone(),
             possible_consequences: if file.required {
-                "缺少必需模组可能导致启动失败，依赖该模组的功能可能不可用。"
+                ui_text!("errors.missingRequiredModsMayPreventLaunchOr")
             } else {
-                "缺少此模组可能影响它提供的功能。"
+                ui_text!("errors.featuresProvidedByThisModMayBe")
             },
             action,
         }
@@ -949,7 +1032,10 @@ fn windows_version() -> Result<String> {
         ..Default::default()
     };
     if unsafe { RtlGetVersion(&mut info) } != 0 {
-        return Err(error("unsupportedEnvironment", "无法识别当前 Windows 版本"));
+        return Err(error(
+            "unsupportedEnvironment",
+            ui_text!("errors.unknownWindowsVersion"),
+        ));
     }
     Ok(format!(
         "{}.{}.{}",
@@ -960,6 +1046,6 @@ fn windows_version() -> Result<String> {
 fn windows_version() -> Result<String> {
     Err(error(
         "unsupportedEnvironment",
-        "整合包安装仅支持 Windows x64",
+        ui_text!("errors.modpackInstallationRequiresWindowsX64"),
     ))
 }

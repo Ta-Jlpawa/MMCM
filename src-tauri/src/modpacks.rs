@@ -21,10 +21,10 @@ pub async fn pack_pick(
         let picker = window.dialog().file().set_parent(&window);
         let selected = match kind {
             PackPicker::Import => picker
-                .add_filter("整合包", &["mrpack", "zip"])
+                .add_filter(&crate::language::text("native.modpack"), &["mrpack", "zip"])
                 .blocking_pick_file(),
             PackPicker::Java => picker
-                .add_filter("Java 可执行文件", &["exe"])
+                .add_filter(&crate::language::text("native.javaExecutable"), &["exe"])
                 .blocking_pick_file(),
             PackPicker::Replacement => picker.blocking_pick_file(),
             PackPicker::Output => {
@@ -34,7 +34,7 @@ pub async fn pack_pick(
                     "mrpack"
                 };
                 picker
-                    .add_filter("整合包", &[ext])
+                    .add_filter(&crate::language::text("native.modpack"), &[ext])
                     .set_file_name(format!("modpack.{ext}"))
                     .blocking_save_file()
             }

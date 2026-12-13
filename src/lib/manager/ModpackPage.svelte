@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { format as localeFormat, tr } from "../i18n";
   import { tooltip } from "../components/tooltip";
   import Dropdown from "../components/Dropdown.svelte";
   import { groupLoaders } from "./selectOptions";
@@ -63,13 +65,13 @@
   );
   const deciding = $derived(session.responding || choosing || cancelling);
   const committing = $derived(session.view?.state === "committing");
-  const loaderNames = { fabric: "Fabric", forge: "Forge", neoForge: "NeoForge", unknown: "未知", vanilla: "原版" };
+  const loaderNames = $derived({ fabric: "Fabric", forge: "Forge", neoForge: "NeoForge", unknown: tr("common.unknown"), vanilla: tr("common.vanilla") });
   const bytes = (n: number) =>
     n < 1024
       ? `${n} B`
       : n >= 1048576
-      ? `${(n / 1048576).toFixed(1)} MiB`
-      : `${Math.ceil(n / 1024)} KiB`;
+      ? `${localeFormat().number.format(Math.round(n / 1048576 * 10) / 10)} MiB`
+      : `${localeFormat().number.format(Math.ceil(n / 1024))} KiB`;
   $effect(() => {
     session.estimate();
   });
@@ -236,8 +238,8 @@
 </script>
 
 <section class="pack-page" class:export-layout={choosingContents}>
-  <div class="pack-modes" aria-label="整合包操作">
-    {#each [["import", "导入整合包"], ["instance", "从实例导出"], ["group", "从 Mod 组导出"]] as [key, label]}
+  <div class="pack-modes" aria-label={tr("modpacks.modpackActions")}>
+    {#each [["import", tr("modpacks.importModpack")], ["instance", tr("modpacks.exportInstance")], ["group", tr("modpacks.exportGroup")]] as [key, label]}
       <button
         class:active={mode === key}
         aria-pressed={mode === key}
@@ -248,38 +250,38 @@
   </div>
   <div class="pack-body">
     {#if mode === "import"}
-      <section class="pack-source" aria-label="整合包文件">
+      <section class="pack-source" aria-label={tr("modpacks.modpackFile")}>
         <div>
-          <h2>{session.plan?.metadata.name || "选择整合包"}</h2>
+          <h2>{session.plan?.metadata.name || tr("modpacks.chooseAModpack")}</h2>
           {#if session.plan?.sourceDirectory}
             <p class="path" title={session.plan.sourceDirectory}>{session.plan.sourceDirectory}</p>
           {:else}
-            <p class="muted">支持 .mrpack 和 .zip，按包内清单识别 Modrinth 或 CurseForge 格式</p>
+            <p class="muted">{tr("modpacks.supportsMrpackAndZipWithModrinth")}</p>
           {/if}
         </div>
         <button class:primary={!session.plan} disabled={locked} onclick={pickImport}>
-          {session.plan ? "更换文件…" : "选择整合包文件…"}
+          {session.plan ? tr("modpacks.changeFile") : tr("modpacks.chooseModpack")}
         </button>
         {#if session.plan}
           <dl class="pack-metadata">
-            <div><dt>格式</dt><dd>{session.plan.format === "modrinth" ? "Modrinth" : "CurseForge"}</dd></div>
+            <div><dt>{tr("modpacks.format")}</dt><dd>{session.plan.format === "modrinth" ? "Modrinth" : "CurseForge"}</dd></div>
             <div><dt>Minecraft</dt><dd>{session.plan.environment.minecraft}</dd></div>
-            <div><dt>加载器</dt><dd>{loaderNames[session.plan.environment.loader]} {session.plan.environment.loaderVersion}</dd></div>
+            <div><dt>{tr("common.loader")}</dt><dd>{loaderNames[session.plan.environment.loader]} {session.plan.environment.loaderVersion}</dd></div>
           </dl>
         {/if}
       </section>
     {:else}
       <div class="export-origin" class:compact={choosingContents}>
         <Dropdown
-          label={mode === "group" ? "已保存的 Mod 组" : "来源实例"}
+          label={mode === "group" ? tr("modpacks.savedModGroup") : tr("modpacks.sourceInstance")}
           inline={choosingContents}
           bind:value={source}
           disabled={locked}
           searchable
-          placeholder="请选择来源"
+          placeholder={tr("modpacks.chooseASource")}
           onchange={inspectSource}
           options={[
-            { value: "", label: "请选择来源" },
+            { value: "", label: tr("modpacks.chooseASource") },
             ...(mode === "group"
               ? catalog.groups.map((g) => ({ value: g.id, label: g.name }))
               : catalog.instances.map((i) => ({
@@ -295,12 +297,12 @@
         />
         {#if session.plan?.sourceDirectory}
           <span class="path" use:tooltip={session.plan.sourceDirectory}>
-            {session.plan.sharedDirectory ? "共用数据目录" : "来源"} · {session.plan.sourceDirectory}
+            {session.plan.sharedDirectory ? tr("modpacks.sharedDataFolder") : tr("modpacks.source")} · {session.plan.sourceDirectory}
           </span>
         {/if}
       </div>
     {/if}
-    {#if session.inspecting}<p class="muted" role="status">正在检查来源…</p>{/if}
+    {#if session.inspecting}<p class="muted" role="status">{tr("progress.checkingSource")}</p>{/if}
     {#if session.error && !problem && !importQuestion}
       <p class="banner error" role="alert">{session.error}</p>
     {/if}
@@ -308,20 +310,20 @@
       {#if !session.running && !session.view}
         {#if mode === "import"}
           <div class="pack-fields import-fields">
-            <h2 class="wide">安装位置</h2>
-            <label>实例名称<input bind:value={title} maxlength="256" /></label>
+            <h2 class="wide">{tr("modpacks.installLocation")}</h2>
+            <label>{tr("modpacks.instanceName")}<input bind:value={title} maxlength="256" /></label>
             <label
-              >实例目录 ID<input
+              >{tr("modpacks.instanceFolderID")}<input
                 bind:value={directoryId}
                 maxlength="150"
               /></label
             >
             <div class="wide">
               <Dropdown
-                label="隔离游戏根目录"
+                label={tr("modpacks.isolatedGameRoot")}
                 bind:value={root}
                 searchable
-                placeholder="请选择隔离根目录"
+                placeholder={tr("modpacks.chooseAnIsolatedRoot")}
                 options={roots.map((r) => ({
                   value: r.id,
                   label: r.directory,
@@ -329,22 +331,22 @@
               />
             </div>
             {#if !roots.length}<p class="wide warning">
-                请先在游戏实例页面添加启用版本隔离的游戏目录。
+                {tr("modpacks.firstAddAGameFolderWith")}
               </p>{/if}
             {#if selectedRoot && directoryId.trim()}
-              <p class="destination wide"><span>目标目录</span><span class="mono">{selectedRoot.directory.replace(/[\\/]$/, "")}\versions\{directoryId.trim()}</span></p>
+              <p class="destination wide"><span>{tr("modpacks.destination")}</span><span class="mono">{selectedRoot.directory.replace(/[\\/]$/, "")}\versions\{directoryId.trim()}</span></p>
             {/if}
           </div>
         {:else}
           <details class="export-settings">
-            <summary>导出设置<span class:warning={!exportReady || !title.trim()}>
-              {exportReady && title.trim() ? (format === "modrinth" ? "Modrinth" : "CurseForge") + " · " + mc + " · " + loaderNames[loader] + " " + loaderVersion : "请补全导出信息"}
+            <summary>{tr("modpacks.exportSettings")}<span class:warning={!exportReady || !title.trim()}>
+              {exportReady && title.trim() ? (format === "modrinth" ? "Modrinth" : "CurseForge") + " · " + mc + " · " + loaderNames[loader] + " " + loaderVersion : tr("modpacks.completeTheExportSettings")}
             </span></summary>
             <div class="pack-fields">
-              <label>整合包名称<input bind:value={title} maxlength="256" /></label>
-              <label>包版本<input bind:value={version} /></label>
+              <label>{tr("modpacks.modpackName")}<input bind:value={title} maxlength="256" /></label>
+              <label>{tr("modpacks.packVersion")}<input bind:value={version} /></label>
               <Dropdown
-                label="导出格式"
+                label={tr("modpacks.exportFormat")}
                 bind:value={format}
                 onchange={() => (output = null)}
                 options={[
@@ -353,65 +355,65 @@
                 ]}
               />
               <Dropdown
-                label="模组文件"
+                label={tr("modpacks.modFiles")}
                 bind:value={modMode}
                 options={[
                   {
                     value: "preferReferences",
-                    label: "优先下载信息，其余嵌入原文件",
+                    label: tr("modpacks.preferLinksEmbedRemainingFiles"),
                   },
-                  { value: "embedded", label: "全部原文件" },
-                  { value: "references", label: "仅下载信息" },
+                  { value: "embedded", label: tr("modpacks.embedAllFiles") },
+                  { value: "references", label: tr("modpacks.downloadLinksOnly") },
                 ]}
               />
               {#if session.plan.environment.minecraft}<label
-                  >MC 版本<input readonly value={mc} /></label
+                  >{tr("common.mcVersion")}<input readonly value={mc} /></label
                 >{:else}<MinecraftVersionSelect bind:value={mc} />{/if}
               <Dropdown
-                label="加载器"
+                label={tr("common.loader")}
                 bind:value={loader}
                 disabled={session.plan.environment.loader !== "unknown"}
                 options={groupLoaders}
               />
               <label
-                >加载器精确版本<input
+                >{tr("modpacks.exactLoaderVersion")}<input
                   bind:value={loaderVersion}
                   readonly={!!session.plan.environment.loaderVersion}
-                  placeholder="填写本次导出的版本"
+                  placeholder={tr("modpacks.enterTheVersionToExport")}
                 /></label
               >
-              <label>作者<input bind:value={author} /></label><label class="wide"
-                >说明<input bind:value={summary} /></label
+              <label>{tr("modpacks.author")}<input bind:value={author} /></label><label class="wide"
+                >{tr("modpacks.description")}<input bind:value={summary} /></label
               >
             </div>
           </details>
         {/if}
         {#if session.plan.blockers.length}
           <div class="banner error" role="alert">
-            {#each session.plan.blockers as blocker}<p>{blocker}</p>{/each}
+            {#each session.plan.blockers as blocker}<p>{uiText(blocker)}</p>{/each}
           </div>
         {/if}
         {#if mode === "import" && session.plan.warnings.length}
           <div class="banner">
-            {#each session.plan.warnings as warning}<p>{warning}</p>{/each}
+            {#each session.plan.warnings as warning}<p>{uiText(warning)}</p>{/each}
           </div>
         {/if}
         {#if mode !== "import"}
           <div class="pack-tree">
             <header>
-              <strong>导出内容</strong
+              <strong>{tr("modpacks.exportContents")}</strong
               >{#if session.parent}<button
                   onclick={() =>
                     session.browse(
                       session.parent.split("/").slice(0, -1).join("/"),
-                    )}>上一级</button
-                >{/if}<span class="path" use:tooltip={session.parent}>{session.parent || "根目录"}</span>
+                    )}>{tr("modpacks.up")}</button
+                >{/if}<span class="path" use:tooltip={session.parent}>{session.parent || tr("modpacks.root")}</span>
               {#if session.page.total > 40}<div class="toolbar tree-pages">
                   <button
                     disabled={session.offset === 0}
                     onclick={() =>
                       session.browse(session.parent, session.offset - 40)}
-                    >上一页</button
+                    >{tr("common.previous")}</button
                   ><span
                     >{session.offset + 1}–{Math.min(
                       session.offset + 40,
@@ -421,7 +423,7 @@
                     disabled={session.offset + 40 >= session.page.total}
                     onclick={() =>
                       session.browse(session.parent, session.offset + 40)}
-                    >下一页</button
+                    >{tr("common.next")}</button
                   >
                 </div>{/if}
             </header>
@@ -440,16 +442,16 @@
                       /> <span>{entry.path}</span></label
                     >
                     {#if entry.directory}<button
-                        onclick={() => session.browse(entry.id)}>展开</button
+                        onclick={() => session.browse(entry.id)}>{tr("modpacks.open")}</button
                       >{:else}<small
                         >{entry.required
-                          ? "必需"
+                          ? tr("modpacks.required")
                           : !entry.enabled
-                            ? "禁用"
+                            ? tr("common.disabled")
                             : bytes(entry.bytes)}</small
                       >{/if}
                   </div>
-                {:else}<p class="muted">此处没有文件。</p>{/each}
+                {:else}<p class="muted">{tr("modpacks.noFilesHere")}</p>{/each}
               </div>
             {/key}
           </div>
@@ -457,89 +459,89 @@
       {/if}
     {/if}
     {#if session.view}
-      <section class="pack-status" aria-label="整合包进度">
+      <section class="pack-status" aria-label={tr("modpacks.modpackProgress")}>
         <div class="status-heading">
-          <h2 aria-live="polite">{session.view.phase}</h2>
+          <h2 aria-live="polite">{uiText(session.view.phase, session.view.ui)}</h2>
           {#if session.view.totalFiles}
-            <span class="muted">已处理 {session.view.completedFiles} / {session.view.totalFiles} 个文件</span>
+            <span class="muted">{tr("modpacks.processedOfFiles", { done: session.view.completedFiles, total: session.view.totalFiles })}</span>
           {/if}
         </div>
         {#if download}
           {#if download.activeFiles.length}
             <div class="download-files">
-              <span>正在下载</span>
-              <ul aria-label="正在下载的文件">
+              <span>{tr("modpacks.downloading")}</span>
+              <ul aria-label={tr("modpacks.activeDownloads")}>
                 {#each download.activeFiles.slice(0, 5) as file (file)}
                   <li class="mono" title={file}>{file}</li>
                 {/each}
               </ul>
               {#if download.activeFiles.length > 5}
-                <small>以及另外 {download.activeFiles.length - 5} 项...</small>
+                <small>{tr("modpacks.andMore", { count: download.activeFiles.length - 5 })}</small>
               {/if}
             </div>
           {/if}
           {#if download.totalBytes !== null && download.totalBytes > 0}
-            <progress max={download.totalBytes} value={download.doneBytes} aria-label="总下载进度"></progress>
-            <small>已下载 {bytes(download.doneBytes)} / {bytes(download.totalBytes)}</small>
+            <progress max={download.totalBytes} value={download.doneBytes} aria-label={tr("common.totalDownloadProgress")}></progress>
+            <small>{tr("modpacks.downloaded", { done: bytes(download.doneBytes), total: bytes(download.totalBytes) })}</small>
           {:else}
-            <progress aria-label="正在下载"></progress>
-            <small>已下载 {bytes(download.doneBytes)} · 正在确认总大小</small>
+            <progress aria-label={tr("modpacks.downloading")}></progress>
+            <small>{tr("modpacks.downloadedCheckingTotalSize", { done: bytes(download.doneBytes) })}</small>
           {/if}
         {:else}
         {#if session.view.currentFile}
-          <p class="current-file"><span>当前文件</span><span class="mono">{session.view.currentFile}</span></p>
+          <p class="current-file"><span>{tr("modpacks.currentFile")}</span><span class="mono">{session.view.currentFile}</span></p>
         {/if}
         {#if session.view.totalBytes}
-          <progress max={session.view.totalBytes} value={session.view.doneBytes} aria-label="当前步骤进度"></progress>
+          <progress max={session.view.totalBytes} value={session.view.doneBytes} aria-label={tr("common.currentStep")}></progress>
           <small>{bytes(session.view.doneBytes)} / {bytes(session.view.totalBytes)}</small>
         {:else if session.running && !question && session.view.state !== "cancelling"}
-          <progress aria-label="正在处理"></progress>
+          <progress aria-label={tr("common.processing")}></progress>
         {/if}
         {/if}
         {#if session.running && !question}
           <div class="status-actions">
             <button disabled={committing || cancelling || session.view.state === "cancelling"} onclick={cancelOperation}>
-              {cancelling ? "正在取消…" : "取消操作"}
+              {cancelling ? tr("modpacks.cancelling") : tr("common.cancelOperation")}
             </button>
           </div>
         {/if}
       </section>
       {#if question?.kind === "export"}<div class="decision">
-          <h3>确认导出</h3>
-          <p>{question.files} 个文件 · {bytes(question.bytes)}</p>
+          <h3>{tr("modpacks.export")}</h3>
+          <p>{tr("modpacks.files", { count: question.files, size: bytes(question.bytes) })}</p>
           <p class="path">{question.output}</p>
           {#if question.warnings.length}<details open>
-              <summary>注意事项（{question.warnings.length}）</summary
+              <summary>{tr("modpacks.warnings", { count: question.warnings.length })}</summary
               >{#each question.warnings as warning}<p class="warning">
-                  {warning}
+                  {uiText(warning)}
                 </p>{/each}
             </details>{/if}<button
             class="primary"
             disabled={deciding}
             onclick={() => session.respond({ kind: "export" })}
-            >{question.overwrite ? "确认替换并导出" : "确认导出"}</button
+            >{question.overwrite ? tr("modpacks.replaceAndExport") : tr("modpacks.export")}</button
           >
           <div class="toolbar">
-            <button disabled={deciding} onclick={cancelOperation}>取消操作</button>
+            <button disabled={deciding} onclick={cancelOperation}>{tr("common.cancelOperation")}</button>
           </div>
         </div>{/if}
       {#if !session.running}
         <div class="pack-result">
           {#if session.view.outcome}
-            <p class="path">{session.view.outcome.output || "实例已加入游戏实例列表。"}</p>
-            {#each session.view.outcome.warnings as msg}<p class="warning">{msg}</p>{/each}
-            {#each session.view.outcome.skippedMods as m}<p>{m.name} · {m.reason}</p>{/each}
+            <p class="path">{session.view.outcome.output || tr("modpacks.instanceAddedToTheList")}</p>
+            {#each session.view.outcome.warnings as msg}<p class="warning">{uiText(msg)}</p>{/each}
+            {#each session.view.outcome.skippedMods as m}<p>{m.name} · {uiText(m.reason)}</p>{/each}
           {/if}
           {#each session.view.outcome?.residuals ?? [] as path}
-            <p class="warning path">保留材料 · {path}</p>
+            <p class="warning path">{tr("modpacks.retainedFiles", { path: path })}</p>
           {/each}
           <div class="toolbar">
-            {#if problem}<button onclick={() => (issueOpen = true)}>查看失败原因</button>{/if}
+            {#if problem}<button onclick={() => (issueOpen = true)}>{tr("modpacks.viewError")}</button>{/if}
             <button onclick={async () => {
               await session.clear();
               source = "";
               output = null;
-            }}>结束本次操作</button>
+            }}>{tr("modpacks.finish")}</button>
           </div>
         </div>
       {/if}
@@ -549,13 +551,13 @@
     <footer class="pack-actions">
       {#if mode !== "import"}
         <div class="output-file">
-          <button onclick={pickOutput} disabled={choosing}>选择输出文件…</button>
+          <button onclick={pickOutput} disabled={choosing}>{tr("modpacks.chooseOutput")}</button>
           {#if output}<span class="path" use:tooltip={output.path}>{output.path}</span>{/if}
         </div>
       {/if}
-      <p class="muted">{mode === "import" ? "将导入" : "已选"} <strong>{session.estimateValue.files}</strong> 个文件 · 已知大小 {bytes(session.estimateValue.bytes)}</p>
+      <p class="muted">{tr(mode === "import" ? "modpacks.importSummary" : "modpacks.exportSummary", { count: session.estimateValue.files, size: bytes(session.estimateValue.bytes) })}</p>
       <button class="primary" disabled={!canStart} onclick={execute}>
-        {mode === "import" ? "确认导入" : "检查导出内容"}
+        {mode === "import" ? tr("common.import") : tr("modpacks.reviewExport")}
       </button>
     </footer>
   {/if}
@@ -565,76 +567,76 @@
   bind:open={issueOpen}
   windowTitlebar={packWindowBar}
   dismissible={!importQuestion}
-  title={importQuestion?.kind === "environment" ? "环境安装遇到问题"
-    : importQuestion?.kind === "java" ? `准备 Java ${importQuestion.offer.major}`
-    : importQuestion?.kind === "files" ? "处理未取得的文件"
-    : mode === "import" ? "整合包导入失败" : "整合包导出失败"}
+  title={importQuestion?.kind === "environment" ? tr("modpacks.environmentSetupIssue")
+    : importQuestion?.kind === "java" ? tr("modpacks.prepareJava", { version: importQuestion.offer.major })
+    : importQuestion?.kind === "files" ? tr("modpacks.resolveMissingFiles")
+    : mode === "import" ? tr("modpacks.modpackImportFailed") : tr("modpacks.modpackExportFailed")}
 >
   {#if importQuestion?.kind === "environment"}
-    <p class="banner warning environment-issue" role="alert">{importQuestion.issue.message}</p>
-    {#if importQuestion.repairable}<p>修复会校验替换文件并备份原件。此文件由同一游戏目录下的实例共用，修复会立即生效。</p>{/if}
-    <p>忽略后将跳过受影响的环境文件或步骤，其他环境、模组和配置会继续安装。请按实例中的环境安装说明补装缺失部分。</p>
+    <p class="banner warning environment-issue" role="alert">{uiText(importQuestion.issue.message, importQuestion.issue.ui)}</p>
+    {#if importQuestion.repairable}<p>{tr("modpacks.repairVerifiesTheReplacementAndBacks")}</p>{/if}
+    <p>{tr("modpacks.skippingOmitsTheAffectedFilesOr")}</p>
     <div class="dialog-actions pack-dialog-actions">
-      <button disabled={deciding} onclick={cancelOperation}>取消导入</button>
-      <button disabled={deciding} onclick={() => session.respond({ kind: "retry" })}>重试</button>
+      <button disabled={deciding} onclick={cancelOperation}>{tr("modpacks.cancelImport")}</button>
+      <button disabled={deciding} onclick={() => session.respond({ kind: "retry" })}>{tr("modpacks.retry")}</button>
       {#if importQuestion.repairable}
-        <button class="primary" disabled={deciding} onclick={() => session.respond({ kind: "repairEnvironment" })}>修复</button>
+        <button class="primary" disabled={deciding} onclick={() => session.respond({ kind: "repairEnvironment" })}>{tr("common.repair")}</button>
       {/if}
-      <button class:primary={!importQuestion.repairable} disabled={deciding} onclick={() => session.respond({ kind: "skipEnvironment" })}>忽略并继续导入</button>
+      <button class:primary={!importQuestion.repairable} disabled={deciding} onclick={() => session.respond({ kind: "skipEnvironment" })}>{tr("modpacks.skipAndContinue")}</button>
     </div>
   {:else if importQuestion?.kind === "java"}
     <p>{importQuestion.offer.release} · {bytes(importQuestion.offer.bytes)}</p>
     <p class="path">{importQuestion.offer.source}<br />{importQuestion.offer.destination}</p>
     <div class="dialog-actions pack-dialog-actions">
-      <button disabled={deciding} onclick={cancelOperation}>取消导入</button>
-      <button disabled={deciding} onclick={() => session.respond({ kind: "skipJava" })}>跳过 Java</button>
-      <button disabled={deciding} onclick={localJava}>选择本机 Java…</button>
-      <button class="primary" disabled={deciding} onclick={() => session.respond({ kind: "downloadJava" })}>同意下载</button>
+      <button disabled={deciding} onclick={cancelOperation}>{tr("modpacks.cancelImport")}</button>
+      <button disabled={deciding} onclick={() => session.respond({ kind: "skipJava" })}>{tr("modpacks.skipJava")}</button>
+      <button disabled={deciding} onclick={localJava}>{tr("modpacks.chooseLocalJava")}</button>
+      <button class="primary" disabled={deciding} onclick={() => session.respond({ kind: "downloadJava" })}>{tr("modpacks.allowDownload")}</button>
     </div>
   {:else if importQuestion?.kind === "files"}
     {@const missingNames = new Map(importQuestion.missing.map((item) => [item.id, item.name]))}
     {#if importQuestion.missing.length}
-      <p>勾选要忽略的模组。跳过必需模组可能导致游戏无法启动，实例中会保存缺失模组清单。</p>
+      <p>{tr("modpacks.selectModsToSkipMissingRequired")}</p>
     {/if}
     <div class="pack-issues">
       {#each importQuestion.errors as issue}
-        <p class="banner warning" role="alert">{issue.message}</p>
+        <p class="banner warning" role="alert">{uiText(issue.message, issue.ui)}</p>
       {/each}
       {#each importQuestion.missing as missing (missing.id)}
         <label class="pack-issue-option">
           <input type="checkbox" value={missing.id} bind:group={skipped} disabled={deciding} />
-          <span><strong>{missing.name}{missing.required ? "（必需）" : ""}</strong><small>{missing.reason}</small></span>
+          <span><strong>{missing.name}{missing.required ? tr("modpacks.requiredLabel") : ""}</strong><small>{uiText(missing.reason)}</small></span>
         </label>
       {/each}
       {#each importQuestion.replaceableIds as id (id)}
         {@const name = missingNames.get(id) || id}
-        <button disabled={deciding} onclick={() => replacement(id)}>为 {name} 选择本地文件…</button>
+        <button disabled={deciding} onclick={() => replacement(id)}>{tr("modpacks.chooseLocalFileFor", { name: name })}</button>
       {/each}
     </div>
     <div class="dialog-actions pack-dialog-actions">
-      <button disabled={deciding} onclick={cancelOperation}>{mode === "import" ? "取消导入" : "取消导出"}</button>
+      <button disabled={deciding} onclick={cancelOperation}>{mode === "import" ? tr("modpacks.cancelImport") : tr("modpacks.cancelExport")}</button>
       {#if importQuestion.errors.some((issue) => ["missingApiKey", "invalidApiKey", "credentialUnreadable", "forbidden", "sourceDisabled"].includes(issue.code)) ||
         importQuestion.missing.some((file) => ["sourceDisabled", "sourcesUnavailable"].includes(file.reasonCode))}
-        <button disabled={deciding} onclick={() => (keyOpen = true)}>模组平台设置</button>
+        <button disabled={deciding} onclick={() => (keyOpen = true)}>{tr("common.modPlatforms")}</button>
       {/if}
-      <button disabled={deciding} onclick={() => session.respond({ kind: "retry" })}>重试</button>
+      <button disabled={deciding} onclick={() => session.respond({ kind: "retry" })}>{tr("modpacks.retry")}</button>
       {#if importQuestion.missing.length}
         <button class="primary" disabled={deciding || !skipped.length} onclick={() => session.respond({
           kind: "files",
           skipIds: skipped,
           replacements: {},
-        })}>忽略所选模组</button>
+        })}>{tr("modpacks.skipSelectedMods")}</button>
       {/if}
     </div>
   {:else if problem}
     <p class="banner error" role="alert">{problem}</p>
-    <div class="dialog-actions"><button class="primary" onclick={() => (issueOpen = false)}>知道了</button></div>
+    <div class="dialog-actions"><button class="primary" onclick={() => (issueOpen = false)}>{tr("common.ok")}</button></div>
   {/if}
   {#if importQuestion && session.error}<p class="banner error" role="alert">{session.error}</p>{/if}
 </Modal>
-<Modal bind:open={keyOpen} title="模组平台设置" windowTitlebar={packWindowBar}><PlatformSettings /></Modal>
+<Modal bind:open={keyOpen} title={tr("common.modPlatforms")} windowTitlebar={packWindowBar}><PlatformSettings /></Modal>
 
-{#snippet packWindowBar()}<TitleBar section="整合包" />{/snippet}
+{#snippet packWindowBar()}<TitleBar section={tr("navigation.modpacks")} />{/snippet}
 
 <style>
   .pack-page {
@@ -903,9 +905,6 @@
   .pack-actions {
     border-top: 1px solid var(--line);
     padding: 8px 4px 2px;
-  }
-  .pack-actions strong {
-    color: var(--ink);
   }
   .environment-issue {
     white-space: pre-wrap;

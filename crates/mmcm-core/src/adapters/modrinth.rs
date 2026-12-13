@@ -120,7 +120,10 @@ impl Modrinth {
                     loop {
                         cancelled(cancel)?;
                         let count = response.read(&mut buffer).map_err(|e| {
-                            RemoteError::new("network", format!("读取平台信息中断：{e}"))
+                            RemoteError::new(
+                                "network",
+                                format!(ui_text!("errors.platformResponseInterrupted"), e = e),
+                            )
                         })?;
                         if count == 0 {
                             break;
@@ -129,10 +132,16 @@ impl Modrinth {
                     }
                     cancelled(cancel)?;
                     if bytes.len() > 8 * 1024 * 1024 {
-                        return Err(RemoteError::new("invalid", "平台响应超过大小限制"));
+                        return Err(RemoteError::new(
+                            "invalid",
+                            ui_text!("errors.platformResponseTooLarge"),
+                        ));
                     }
                     return serde_json::from_slice(&bytes).map_err(|e| {
-                        RemoteError::new("invalid", format!("平台数据格式异常：{e}"))
+                        RemoteError::new(
+                            "invalid",
+                            format!(ui_text!("errors.invalidPlatformData"), e = e),
+                        )
                     });
                 }
                 Ok(response) => {
@@ -156,7 +165,10 @@ impl Modrinth {
                         } else {
                             "network"
                         },
-                        format!("Modrinth 请求失败（HTTP {status}）"),
+                        format!(
+                            ui_text!("errors.modrinthRequestFailedHTTP"),
+                            status = status
+                        ),
                     ));
                 }
                 Err(_) if attempt < 2 => {
@@ -166,12 +178,15 @@ impl Modrinth {
                 Err(error) => {
                     return Err(RemoteError::new(
                         "network",
-                        format!("无法连接 Modrinth：{error}"),
+                        format!(ui_text!("errors.cannotConnectToModrinth"), error = error),
                     ));
                 }
             }
         }
-        Err(RemoteError::new("network", "平台请求未完成"))
+        Err(RemoteError::new(
+            "network",
+            ui_text!("errors.platformRequestIncomplete"),
+        ))
     }
 }
 fn delay(duration: Duration, cancel: &AtomicBool) -> RemoteResult<()> {
@@ -203,7 +218,7 @@ fn parse_version(v: &Value) -> RemoteResult<RemoteVersion> {
     let files = v
         .get("files")
         .and_then(Value::as_array)
-        .ok_or_else(|| RemoteError::new("invalid", "版本缺少文件信息"))?;
+        .ok_or_else(|| RemoteError::new("invalid", ui_text!("errors.versionHasNoFiles")))?;
     let result = RemoteVersion {
         platform: Default::default(),
         project_id: text(v, "project_id"),
@@ -251,7 +266,10 @@ fn parse_version(v: &Value) -> RemoteResult<RemoteVersion> {
             .collect(),
     };
     if result.project_id.is_empty() || result.version_id.is_empty() {
-        return Err(RemoteError::new("invalid", "平台版本缺少稳定标识"));
+        return Err(RemoteError::new(
+            "invalid",
+            ui_text!("errors.versionHasNoStableID"),
+        ));
     }
     Ok(result)
 }
@@ -290,9 +308,12 @@ impl ModProvider for Modrinth {
         )?;
         let items = value
             .as_array()
-            .ok_or_else(|| RemoteError::new("invalid", "平台版本列表无效"))?;
+            .ok_or_else(|| RemoteError::new("invalid", ui_text!("errors.invalidVersionList")))?;
         if items.len() > 10000 {
-            return Err(RemoteError::new("invalid", "平台版本过多"));
+            return Err(RemoteError::new(
+                "invalid",
+                ui_text!("errors.tooManyVersions"),
+            ));
         }
         items.iter().map(parse_version).collect()
     }
@@ -325,7 +346,10 @@ impl ModProvider for Modrinth {
     fn project(&self, id: &str, cancel: &AtomicBool) -> RemoteResult<OnlineProject> {
         let v = self.json(&["project", id], &[], cancel)?;
         if text(&v, "project_type") != "mod" {
-            return Err(RemoteError::new("invalid", "请选择模组项目"));
+            return Err(RemoteError::new(
+                "invalid",
+                ui_text!("errors.chooseAModProject"),
+            ));
         }
         Ok(OnlineProject {
             platform: Default::default(),
@@ -344,7 +368,7 @@ impl ModProvider for Modrinth {
             )?;
             for v in value
                 .as_array()
-                .ok_or_else(|| RemoteError::new("invalid", "平台项目列表无效"))?
+                .ok_or_else(|| RemoteError::new("invalid", ui_text!("errors.invalidProjectList")))?
             {
                 if text(v, "project_type") != "mod" {
                     continue;
@@ -368,7 +392,10 @@ impl ModProvider for Modrinth {
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
         if reference.platform != ModPlatform::Modrinth {
-            return Err(RemoteError::new("invalid", "下载平台与文件来源不一致"));
+            return Err(RemoteError::new(
+                "invalid",
+                ui_text!("errors.downloadPlatformDiffersFromFileSource"),
+            ));
         }
         self.download(file, target, cancel, progress)
     }
@@ -380,10 +407,13 @@ impl ModProvider for Modrinth {
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
         let mut url = reqwest::Url::parse(&file.url)
-            .map_err(|_| RemoteError::new("restricted", "Modrinth 下载地址无效"))?;
+            .map_err(|_| RemoteError::new("restricted", ui_text!("errors.invalidModrinthURL")))?;
         if self.mirror && url.host_str() != Some(MCIM_HOST) {
             url = modrinth_mirror_url(&url).ok_or_else(|| {
-                RemoteError::new("unavailable", "MCIM 未提供此 Modrinth 文件地址")
+                RemoteError::new(
+                    "unavailable",
+                    ui_text!("errors.mcimHasNoURLForThisModrinth"),
+                )
             })?;
         } else if !self.mirror
             && url.host_str() == Some(MCIM_HOST)

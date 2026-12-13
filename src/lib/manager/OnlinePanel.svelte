@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr } from "../i18n";
   import Dropdown from "../components/Dropdown.svelte";
   const platformOptions: { value: ModPlatform; label: string }[] = [
     { value: "modrinth", label: "Modrinth" },
@@ -55,12 +57,12 @@
   const enriched = $derived(request?.kind === "enrich");
   const title = $derived(
     enriched
-      ? "补充模组信息"
+      ? tr("online.fetchModInfo")
       : stage === "candidates"
-        ? "补全模组"
+        ? tr("online.findCompatibleModsLabel")
         : incompatible.length
-          ? "存在未适配模组"
-          : "确认应用模组",
+          ? tr("online.incompatibleModsFound")
+          : tr("online.applyMods"),
   );
   $effect(() => {
     const input = request;
@@ -105,13 +107,13 @@
     if (next.state === "completed") {
       open = false;
       notify(
-        next.outcome?.residualDirectory
-          ? `${next.outcome.message}\n${next.outcome.residualDirectory}`
+        () => next.outcome?.residualDirectory
+          ? `${uiText(next.outcome.message, next.outcome.ui)}\n${next.outcome.residualDirectory}`
           : enriched
-            ? "模组信息已更新"
+            ? tr("online.modInfoUpdated")
             : next.preview?.noChange
-              ? "已一致，无需修改"
-              : "操作完成",
+              ? tr("online.alreadyUpToDateNoChanges")
+              : tr("online.operationCompleted"),
         next.outcome?.residualDirectory ? "warning" : "success",
       );
       await onchanged(
@@ -130,10 +132,10 @@
       );
     } else if (next.state === "failed") {
       error =
-        (next.error ? formatError(next.error) : next.outcome?.message) ||
-        "操作失败";
+        (next.error ? formatError(next.error) : uiText(next.outcome?.message ?? "", next.outcome?.ui)) ||
+        tr("common.operationFailed");
       if (next.outcome?.residualDirectory)
-        error += `\n保留位置：${next.outcome.residualDirectory}`;
+        error += "\n" + tr("common.retainedAt", { path: next.outcome.residualDirectory });
     }
   }
   async function poll() {
@@ -200,7 +202,7 @@
   {#snippet windowTitlebar()}<TitleBar section={showWindowTitle ? title : undefined} />{/snippet}
   {#if error}<p class="banner error" role="alert">{error}</p>{/if}
   {#if running}
-    <p role="status">{session?.phase || "读取已保存的模组信息…"}</p>
+    <p role="status">{uiText(session?.phase ?? "", session?.ui) || tr("online.loadingSavedModInfo")}</p>
     {#if session && session.downloadsTotal > 0}
       <DownloadProgress
         downloaded={session.downloaded}
@@ -208,7 +210,7 @@
         completed={session.downloadsCompleted}
         count={session.downloadsTotal}
       />
-    {:else}<progress aria-label="正在处理"></progress>{/if}
+    {:else}<progress aria-label={tr("common.processing")}></progress>{/if}
   {:else if session}
     {#if enriched}
       <div class="compact-list">
@@ -216,24 +218,24 @@
           <article>
             <strong>{item.name}</strong><span
               >{item.error
-                ? "查询失败"
+                ? tr("online.queryFailed")
                 : item.info?.exact
-                  ? "已更新"
+                  ? tr("online.updated")
                   : item.info?.manual
-                    ? "已关联项目"
-                    : "未识别"}</span
+                    ? tr("online.linked")
+                    : tr("online.unidentified")}</span
             >
           </article>
           {#if item.error}<p class="warning-text" role="status">
-              {item.error.message}
+              {uiText(item.error.message, item.error.ui)}
             </p>{/if}
           <details>
             <summary
-              >项目关联{item.info?.projectId
+              >{tr("online.projectLink", { name: item.info?.projectId
                 ? ` · ${platformName(item.info.platform)} · ${item.info.projectId}`
-                : ""}</summary
+                : "" })}</summary
             >
-            {#if item.message}<p class="muted">{item.message}</p>{/if}
+            {#if item.message}<p class="muted">{uiText(item.message)}</p>{/if}
             <form
               onsubmit={(e) => {
                 e.preventDefault();
@@ -249,7 +251,7 @@
               }}
             >
               <Dropdown
-                label="平台"
+                label={tr("online.platform")}
                 value={searchPlatforms[item.id] ||
                   item.info?.platform ||
                   "modrinth"}
@@ -257,11 +259,11 @@
                 options={platformOptions}
               />
               <label
-                >搜索项目<input
+                >{tr("online.searchProjects")}<input
                   bind:value={queries[item.id]}
                   placeholder={item.name}
                 /></label
-              ><button>搜索</button>
+              ><button>{tr("common.search")}</button>
             </form>
             {#each item.projects as project}<button
                 onclick={() =>
@@ -273,21 +275,21 @@
                       projectId: project.id,
                     },
                   })}
-                >关联 {platformName(project.platform)} · {project.title}</button
+                >{tr("online.link", { platform: platformName(project.platform), project: project.title })}</button
               >{/each}
             {#if item.info?.manual}<button
                 onclick={() => act({ kind: "unbind", itemId: item.id })}
-                >清除人工关联，恢复自动选择</button
+                >{tr("online.clearManualLinkAndChooseAutomatically")}</button
               >{/if}
           </details>
         {/each}
       </div>
     {:else if stage === "candidates"}
       <p class="muted">
-        {session.targetName} · MC {session.environment
-          ?.minecraftVersion}。没有兼容版本的模组将跳过。
+        {tr("online.mcModsWithoutCompatibleVersionsWill", { loader: session.targetName, version: session.environment
+          ?.minecraftVersion })}
       </p>
-      <div class="compact-list" aria-label="补全模组列表">
+      <div class="compact-list" aria-label={tr("online.findCompatibleMods")}>
         {#each session.items as item}
           {@const candidates = item.candidates.filter(
             (c) => c.origin !== "original" || c.id === item.selected,
@@ -298,57 +300,57 @@
               <ModVersionSelect
                 {candidates}
                 value={item.selected}
-                label={`${item.name}的版本`}
+                label={tr("online.versionOf", { name: item.name })}
                 onchange={(candidateId) =>
                   act({ kind: "choose", itemId: item.id, candidateId })}
               />
-            {:else}<span class="warning-text" use:tooltip={item.message}
+            {:else}<span class="warning-text" use:tooltip={uiText(item.message)}
                 >{item.status === "queryFailed"
-                  ? item.message || "查询失败，未取得兼容版本"
-                  : item.message || "不存在兼容版本"}</span
+                  ? uiText(item.message) || tr("online.queryFailedCouldNotFindA")
+                  : uiText(item.message) || tr("online.noCompatibleVersion")}</span
               >{/if}
           </article>
         {/each}
       </div>
     {:else if incompatible.length}
-      <ul class="compact-list incompatible" aria-label="不兼容模组列表">
+      <ul class="compact-list incompatible" aria-label={tr("online.incompatibleMods")}>
         {#each incompatible as item}<li>{item.name}</li>{/each}
       </ul>
       <fieldset>
-        <legend>选择未适配项处理</legend>
+        <legend>{tr("online.chooseHowToHandleIncompatibleMods")}</legend>
         <label
           ><input
             type="radio"
             bind:group={mode}
             value="network"
-          />联网补全不兼容项</label
+          />{tr("online.findCompatibleVersionsOnline")}</label
         >
         <label
           ><input
             type="radio"
             bind:group={mode}
             value="compatible"
-          />仅复制兼容项</label
+          />{tr("online.copyCompatibleOnly")}</label
         >
         <label
-          ><input type="radio" bind:group={mode} value="all" />复制全部</label
+          ><input type="radio" bind:group={mode} value="all" />{tr("online.copyAll")}</label
         >
       </fieldset>
     {:else}<p>
-        所选 {session.items.length} 个模组与「{session.targetName}」的实例环境兼容，是否应用？
+        {tr("online.allSelectedModsAreCompatibleWith", { count: session.items.length, name: session.targetName })}
       </p>{/if}
   {/if}
   <div class="actions">
-    <button onclick={() => (open = false)}>取消更改</button>
+    <button onclick={() => (open = false)}>{tr("online.discardChanges")}</button>
     {#if enriched}<button
         class="primary"
         disabled={running || (!!error && !retryable)}
-        onclick={() => act({ kind: "finish" })}>完成</button
+        onclick={() => act({ kind: "finish" })}>{tr("online.done")}</button
       >
     {:else}<button
         class="primary"
         disabled={running || (!!error && !retryable)}
-        onclick={apply}>{retryable ? "重试应用" : "应用更改"}</button
+        onclick={apply}>{retryable ? tr("online.retry") : tr("online.applyChanges")}</button
       >{/if}
   </div>
 </Modal>

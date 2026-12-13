@@ -114,7 +114,7 @@ impl ConfigEditor {
             .instances
             .iter()
             .find(|i| i.id == id)
-            .ok_or_else(|| CommandError::new("instance", "实例已移除"))?;
+            .ok_or_else(|| CommandError::new("instance", ui_text!("errors.instanceRemoved")))?;
         let shared = data
             .game_roots
             .iter()
@@ -133,7 +133,10 @@ impl ConfigEditor {
             .iter()
             .any(|f| f.sha256 == file_hash && f.mods.iter().any(|m| m.id == mod_id))
         {
-            return Err(CommandError::new("staleMod", "模组已变化，请刷新实例列表"));
+            return Err(CommandError::new(
+                "staleMod",
+                ui_text!("errors.modsChangedRefreshTheInstanceList"),
+            ));
         }
         let scope = serde_json::to_vec(&(&instance, &root.identity, &mod_id))
             .map_err(CommandError::internal)?;
@@ -173,7 +176,10 @@ impl ConfigEditor {
         };
         let mut active = self.active.lock().map_err(CommandError::internal)?;
         if active.is_some() {
-            return Err(CommandError::new("busy", "请先关闭已打开的配置编辑器"));
+            return Err(CommandError::new(
+                "busy",
+                ui_text!("errors.closeTheOpenConfigurationEditorFirst"),
+            ));
         }
         *active = Some(Session {
             id,
@@ -213,15 +219,19 @@ impl ConfigEditor {
         let state = active
             .as_ref()
             .filter(|s| &s.id == session)
-            .ok_or_else(|| CommandError::new("staleEditor", "配置编辑会话已关闭"))?;
+            .ok_or_else(|| {
+                CommandError::new("staleEditor", ui_text!("errors.configurationSessionClosed"))
+            })?;
         let Some(document) = document else {
             *active = None;
             return Ok(Response::Empty);
         };
-        let path = state
-            .documents
-            .get(document)
-            .ok_or_else(|| CommandError::new("invalidDocument", "未找到该配置文件"))?;
+        let path = state.documents.get(document).ok_or_else(|| {
+            CommandError::new(
+                "invalidDocument",
+                ui_text!("errors.configurationFileNotFound"),
+            )
+        })?;
         let format = config::format_for_path(path);
         if let Request::Validate { text, .. } = request {
             return Ok(Response::Validation(form::validate(format, &text).err()));
@@ -233,7 +243,7 @@ impl ConfigEditor {
         if root.identity != state.root.identity {
             return Err(CommandError::new(
                 "rootChanged",
-                "实例配置目录已变化，请重新打开编辑器",
+                ui_text!("errors.configurationFolderChangedReopenTheEditor"),
             ));
         }
         let resolved = root.resolve(path)?;
@@ -241,7 +251,7 @@ impl ConfigEditor {
             if matches_mod(path, &state.mod_id) {
                 return Err(CommandError::new(
                     "automaticAssociation",
-                    "此文件已由程序自动关联，无法手动更改关联。",
+                    ui_text!("errors.thisAutomaticLinkCannotBeChangedManually"),
                 ));
             }
             let name = path.to_string_lossy().replace('\\', "/");
@@ -267,7 +277,7 @@ impl ConfigEditor {
             if stamp != expected {
                 return Err(CommandError::new(
                     "configConflict",
-                    "磁盘文件已变化，草稿已保留。",
+                    ui_text!("errors.fileChangedOnDiskYourDraftIs"),
                 ));
             }
             form::validate(format, &text).map_err(|m| CommandError::new("invalidConfig", m))?;
@@ -284,7 +294,7 @@ impl ConfigEditor {
             if config::fingerprint(latest.as_bytes()) != plan.preview().candidate_sha256 {
                 return Err(CommandError::new(
                     "configConflict",
-                    "保存后磁盘内容又发生了变化",
+                    ui_text!("errors.fileChangedAgainAfterSaving"),
                 ));
             }
             return Ok(Response::Document {
@@ -311,12 +321,13 @@ fn read(path: &Path) -> Result<(String, String, String)> {
     if bytes.len() > config::MAX_CONFIG_BYTES || bytes.contains(&0) {
         return Err(CommandError::new(
             "unsupportedConfig",
-            "仅可编辑不超过 5 MiB 的 UTF-8 文本",
+            ui_text!("errors.onlyUTF8TextUpTo5Detail"),
         ));
     }
     let stamp = format!("{id}:{}", config::fingerprint(&bytes));
-    let text = String::from_utf8(bytes)
-        .map_err(|_| CommandError::new("encoding", "配置文件不是 UTF-8 文本"))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        CommandError::new("encoding", ui_text!("errors.configurationIsNotUTF8Text"))
+    })?;
     Ok((text, id, stamp))
 }
 fn matches_mod(path: &Path, id: &str) -> bool {
@@ -345,15 +356,21 @@ fn collect(
     depth: usize,
 ) -> Result<()> {
     if depth > 64 {
-        return Err(CommandError::new("resourceLimit", "配置目录层级过深"));
+        return Err(CommandError::new(
+            "resourceLimit",
+            ui_text!("errors.configurationFoldersNestedTooDeeply"),
+        ));
     }
     let dir = root.path().join(relative);
     let _guard = platform::directory_guard(&dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        *remaining = remaining
-            .checked_sub(1)
-            .ok_or_else(|| CommandError::new("resourceLimit", "配置目录项目过多"))?;
+        *remaining = remaining.checked_sub(1).ok_or_else(|| {
+            CommandError::new(
+                "resourceLimit",
+                ui_text!("errors.tooManyConfigurationEntries"),
+            )
+        })?;
         let meta = fs::symlink_metadata(entry.path())?;
         if meta.file_type().is_symlink() {
             continue;

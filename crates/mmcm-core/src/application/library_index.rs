@@ -17,7 +17,9 @@ pub(super) struct FileIndex {
 pub(super) fn stamp(path: &Path) -> std::io::Result<String> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(std::io::Error::other("模组路径不是普通文件"));
+        return Err(std::io::Error::other(ui_text!(
+            "errors.modPathIsNotARegularFile"
+        )));
     }
     stamp_metadata(&metadata)
 }

@@ -114,7 +114,10 @@ impl SharedQueries {
                 loop {
                     if cancel.load(Ordering::SeqCst) {
                         return vec![
-                            Err(RemoteError::new("cancelled", "查询已取消"));
+                            Err(RemoteError::new(
+                                "cancelled",
+                                ui_text!("errors.queryCancelled")
+                            ));
                             owned.len()
                         ];
                     }
@@ -139,7 +142,13 @@ impl SharedQueries {
                 work(owner.provider.as_ref(), cancel)
             }))
             .unwrap_or_else(|_| {
-                vec![Err(RemoteError::new("internal", "平台查询异常中止")); owned.len()]
+                vec![
+                    Err(RemoteError::new(
+                        "internal",
+                        ui_text!("errors.platformQueryInterrupted")
+                    ));
+                    owned.len()
+                ]
             });
             let mut flights = owner.flights.lock().unwrap_or_else(|p| p.into_inner());
             for ((key, flight), value) in owned.into_iter().zip(result) {
@@ -157,7 +166,9 @@ impl SharedQueries {
                 .flight
                 .result
                 .lock()
-                .map_err(|_| RemoteError::new("internal", "查询结果不可用"))?
+                .map_err(|_| {
+                    RemoteError::new("internal", ui_text!("errors.queryResultsUnavailable"))
+                })?
                 .clone()
             {
                 return result;
@@ -253,7 +264,13 @@ impl ModProvider for SharedQueries {
                             .cloned()
                             .map(Value::Project)
                             .ok_or_else(|| {
-                                RemoteError::new("notFound", format!("平台未返回项目 {id}"))
+                                RemoteError::new(
+                                    "notFound",
+                                    format!(
+                                        ui_text!("errors.platformDidNotReturnProject"),
+                                        id = id
+                                    ),
+                                )
                             })
                     })
                     .collect(),

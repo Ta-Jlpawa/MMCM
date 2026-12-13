@@ -1,6 +1,8 @@
 // 此文件由 pnpm bindings 生成，请勿手动修改。
 
-export type CommandError = { code: string, message: string, retryable: boolean, residuals: Array<string>, };
+export type UiMessage = { key: string, args: { [key in string]: string }, };
+
+export type CommandError = { ui?: UiMessage, code: string, message: string, retryable: boolean, residuals: Array<string>, };
 
 export type OperationNotice = { code: string, target: string, message: string, };
 

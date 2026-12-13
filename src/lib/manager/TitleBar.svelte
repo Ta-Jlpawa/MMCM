@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { tooltip } from "../components/tooltip";
   import { onMount } from "svelte";
   import { isTauri } from "@tauri-apps/api/core";
@@ -24,7 +25,7 @@
         maximized = await window.isMaximized();
       }
     } catch {
-      failure = "窗口操作失败，请重试";
+      failure = tr("window.windowActionFailedTryAgain");
     }
   }
 
@@ -60,7 +61,7 @@
   });
 </script>
 
-<header class="titlebar" class:unfocused={!focused} aria-label="窗口标题栏">
+<header class="titlebar" class:unfocused={!focused} aria-label={tr("window.windowTitleBar")}>
   <div class="titlebar-brand" data-tauri-drag-region>
     <img src={appIcon} width="22" height="22" alt="" />
     <strong>MMCM</strong>
@@ -71,16 +72,16 @@
   </div>
   <div class="window-controls">
     <button
-      aria-label="最小化"
-      use:tooltip={"最小化"}
+      aria-label={tr("window.minimize")}
+      use:tooltip={tr("window.minimize")}
       disabled={!desktop}
       onclick={() => control("minimize")}
       ><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 8.5h10" /></svg
       ></button
     >
     <button
-      aria-label={maximized ? "还原窗口" : "最大化"}
-      use:tooltip={maximized ? "还原窗口" : "最大化"}
+      aria-label={maximized ? tr("window.restoreWindow") : tr("window.maximize")}
+      use:tooltip={maximized ? tr("window.restoreWindow") : tr("window.maximize")}
       disabled={!desktop}
       onclick={() => control("maximize")}
       ><svg aria-hidden="true" viewBox="0 0 16 16"
@@ -91,8 +92,8 @@
     >
     <button
       class="window-close"
-      aria-label="关闭窗口"
-      use:tooltip={"关闭窗口"}
+      aria-label={tr("window.closeWindow")}
+      use:tooltip={tr("window.closeWindow")}
       disabled={!desktop}
       onclick={() => control("close")}
       ><svg aria-hidden="true" viewBox="0 0 16 16"

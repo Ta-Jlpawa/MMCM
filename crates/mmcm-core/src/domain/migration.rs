@@ -1,3 +1,4 @@
+use super::UiMessage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -62,6 +63,9 @@ pub struct MigrationPreview {
 #[derive(Debug, Clone, Serialize, Deserialize, TS, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationProgress {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub active: bool,
     pub phase: String,
     pub bytes: String,

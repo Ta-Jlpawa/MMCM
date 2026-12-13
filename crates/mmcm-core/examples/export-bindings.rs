@@ -57,6 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (
             "Commands.ts",
             vec![
+                UiMessage::decl(&config),
                 CommandError::decl(&config),
                 OperationNotice::decl(&config),
                 ChangeScope::decl(&config),
@@ -181,15 +182,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let content = format!(
             "// 此文件由 pnpm bindings 生成，请勿手动修改。\n\n{}{}\n",
             if filename == "Modpack.ts" {
-                "import type { LoaderKind } from './Instances';\nimport type { FileRef } from './Online';\nimport type { ChangeScope, CommandError } from './Commands';\n\n"
+                "import type { LoaderKind } from './Instances';\nimport type { FileRef } from './Online';\nimport type { UiMessage, ChangeScope, CommandError } from './Commands';\n\n"
             } else if filename == "Online.ts" {
-                "import type { InstanceEnvironment, ModDeclaration, LoaderKind } from './Instances';\nimport type { LibraryPreview, LibraryOutcome } from './Library';\nimport type { OnlineState, OnlineItemState, AppendStrategy, CommandError } from './Commands';\n\n"
+                "import type { InstanceEnvironment, ModDeclaration, LoaderKind } from './Instances';\nimport type { LibraryPreview, LibraryOutcome } from './Library';\nimport type { UiMessage, OnlineState, OnlineItemState, AppendStrategy, CommandError } from './Commands';\n\n"
             } else if filename == "Migration.ts" {
-                "import type { ChangeScope } from './Commands';\n\n"
+                "import type { UiMessage, ChangeScope } from './Commands';\n\n"
             } else if filename == "Instances.ts" {
                 "import type { ConfigFormat } from './Config';\n\n"
             } else if filename == "Library.ts" {
-                "import type { InstanceEnvironment, LoaderKind, ModDeclaration } from './Instances';\nimport type { ApplyMode, InstanceActionKind, OperationNotice, ChangeScope } from './Commands';\n\n"
+                "import type { InstanceEnvironment, LoaderKind, ModDeclaration } from './Instances';\nimport type { UiMessage, ApplyMode, InstanceActionKind, OperationNotice, ChangeScope } from './Commands';\n\n"
             } else if filename == "ModOperations.ts" {
                 "import type { OperationState } from './Operations';\n\n"
             } else {

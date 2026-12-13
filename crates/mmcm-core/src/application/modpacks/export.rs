@@ -64,7 +64,7 @@ impl ExportTree {
                     .instances
                     .iter()
                     .find(|i| i.id == *instance_id)
-                    .ok_or_else(|| error("notFound", "实例已解除管理"))?;
+                    .ok_or_else(|| error("notFound", ui_text!("errors.instanceNoLongerManaged")))?;
                 let shared = catalog
                     .game_roots
                     .iter()
@@ -91,7 +91,7 @@ impl ExportTree {
                     .groups
                     .iter()
                     .find(|g| g.id == *group_id)
-                    .ok_or_else(|| error("notFound", "Mod 组已移除"))?;
+                    .ok_or_else(|| error("notFound", ui_text!("errors.modGroupRemoved")))?;
                 tree.name = group.name.clone();
                 let library_path = PathBuf::from(library.library_directory()?);
                 if library_path.try_exists()? {
@@ -107,11 +107,17 @@ impl ExportTree {
                         .iter()
                         .find(|f| f.id == entry.file_id && !f.missing)
                         .ok_or_else(|| {
-                            error("sourceUnavailable", "组内文件已缺失，请先修复该组")
+                            error(
+                                "sourceUnavailable",
+                                ui_text!("errors.repairMissingGroupFilesFirst"),
+                            )
                         })?;
                     let source = library.resolve_library_file(&catalog, &file.id)?;
                     if tree.nodes.contains_key(&file.id) {
-                        return Err(error("packCollision", "组内存在重复文件引用"));
+                        return Err(error(
+                            "packCollision",
+                            ui_text!("errors.duplicateGroupFileReference"),
+                        ));
                     }
                     let base = file.name.strip_suffix(".disabled").unwrap_or(&file.name);
                     let filename = if entry.enabled {
@@ -124,7 +130,7 @@ impl ExportTree {
                         entry: PackEntry {
                             id: file.id.clone(),
                             path,
-                            category: "模组".into(),
+                            category: ui_text!("backend.mods").into(),
                             directory: false,
                             selected: entry.enabled,
                             bytes: files::open(&source)?.metadata()?.len(),
@@ -139,7 +145,12 @@ impl ExportTree {
                 }
                 tree.children.insert(String::new(), ids);
             }
-            _ => return Err(error("invalidState", "无效的导出来源")),
+            _ => {
+                return Err(error(
+                    "invalidState",
+                    ui_text!("errors.invalidExportSource"),
+                ));
+            }
         }
         Ok(tree)
     }
@@ -153,7 +164,7 @@ impl ExportTree {
             let name = entry
                 .file_name()
                 .into_string()
-                .map_err(|_| error("packPath", "无效禁用模组名称"))?;
+                .map_err(|_| error("packPath", ui_text!("errors.invalidDisabledModName")))?;
             let base = name.strip_suffix(".disabled").unwrap_or(&name);
             if !base.to_ascii_lowercase().ends_with(".jar") {
                 continue;
@@ -164,7 +175,7 @@ impl ExportTree {
                 entry: PackEntry {
                     id: id.clone(),
                     path,
-                    category: "模组".into(),
+                    category: ui_text!("backend.mods").into(),
                     directory: false,
                     selected: false,
                     bytes: files::open(&entry.path())?.metadata()?.len(),
@@ -192,12 +203,12 @@ impl ExportTree {
         let directory = if parent.is_empty() {
             self.data_root
                 .clone()
-                .ok_or_else(|| error("invalidEntry", "没有实例目录"))?
+                .ok_or_else(|| error("invalidEntry", ui_text!("errors.noInstanceFolder")))?
         } else {
             self.nodes
                 .get(parent)
                 .filter(|n| n.entry.directory)
-                .ok_or_else(|| error("invalidEntry", "未发现该目录条目"))?
+                .ok_or_else(|| error("invalidEntry", ui_text!("errors.folderEntryNotFound")))?
                 .source
                 .clone()
         };
@@ -208,7 +219,7 @@ impl ExportTree {
             let name = entry
                 .file_name()
                 .into_string()
-                .map_err(|_| error("packPath", "目录包含无效文件名"))?;
+                .map_err(|_| error("packPath", ui_text!("errors.invalidFileNameInFolder")))?;
             if parent.is_empty() && name.eq_ignore_ascii_case("mods") {
                 continue;
             }
@@ -233,7 +244,10 @@ impl ExportTree {
             modpack::content_path(&path)?;
             let m = fs::symlink_metadata(&source)?;
             if m.file_type().is_symlink() {
-                return Err(error("packPath", format!("发现链接：{path}")));
+                return Err(error(
+                    "packPath",
+                    format!(ui_text!("errors.linkFound"), path = path),
+                ));
             }
             if m.is_dir() {
                 crate::storage::platform::directory_guard(&source)?;
@@ -264,7 +278,10 @@ impl ExportTree {
             self.nodes.insert(path, node);
         }
         if self.nodes.len() > modpack::MAX_ENTRIES {
-            return Err(error("packBudget", "文件树条目超出预算"));
+            return Err(error(
+                "packBudget",
+                ui_text!("errors.tooManyFileTreeEntries"),
+            ));
         }
         self.children.insert(parent.into(), ids);
         Ok(())
@@ -288,10 +305,12 @@ impl ExportTree {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .map(|id| {
-                self.nodes
-                    .get(id)
-                    .cloned()
-                    .ok_or_else(|| error("invalidEntry", "请选择本次发现的条目"))
+                self.nodes.get(id).cloned().ok_or_else(|| {
+                    error(
+                        "invalidEntry",
+                        ui_text!("errors.selectItemsFromTheCurrentScan"),
+                    )
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let mut result = PackEstimate::default();
@@ -312,7 +331,9 @@ impl ExportTree {
                     for path in &tree.files {
                         total = total
                             .checked_add(files::open(&node.source.join(path))?.metadata()?.len())
-                            .ok_or_else(|| error("packBudget", "选择大小溢出"))?;
+                            .ok_or_else(|| {
+                                error("packBudget", ui_text!("errors.selectionSizeOverflow"))
+                            })?;
                     }
                     PackEstimate {
                         files: tree.files.len() as u32,
@@ -330,14 +351,17 @@ impl ExportTree {
             result.files = result
                 .files
                 .checked_add(value.files)
-                .ok_or_else(|| error("packBudget", "选择数量溢出"))?;
+                .ok_or_else(|| error("packBudget", ui_text!("errors.selectionCountOverflow")))?;
             result.bytes = result
                 .bytes
                 .checked_add(value.bytes)
-                .ok_or_else(|| error("packBudget", "选择大小溢出"))?;
+                .ok_or_else(|| error("packBudget", ui_text!("errors.selectionSizeOverflow")))?;
         }
         if result.files as usize > modpack::MAX_ENTRIES || result.bytes > modpack::MAX_EXPANDED {
-            return Err(error("packBudget", "选择内容超出预算"));
+            return Err(error(
+                "packBudget",
+                ui_text!("errors.selectionExceedsLimit"),
+            ));
         }
         Ok(result)
     }
@@ -377,7 +401,10 @@ impl ExportTree {
             ..
         } = options
         else {
-            return Err(error("invalidState", "需要导出选项"));
+            return Err(error(
+                "invalidState",
+                ui_text!("errors.exportOptionsRequired"),
+            ));
         };
         if !self.environment.minecraft.is_empty()
             && self.environment.minecraft != environment.minecraft
@@ -386,7 +413,10 @@ impl ExportTree {
             || !self.environment.loader_version.is_empty()
                 && self.environment.loader_version != environment.loader_version
         {
-            return Err(error("stalePlan", "导出环境与来源记录不一致"));
+            return Err(error(
+                "stalePlan",
+                ui_text!("errors.exportEnvironmentDiffersFromSource"),
+            ));
         }
         let _guards = self
             .guards
@@ -394,7 +424,10 @@ impl ExportTree {
             .map(|(path, id)| {
                 let file = crate::storage::platform::directory_guard(path)?;
                 if crate::storage::platform::identity(&file)? != *id {
-                    return Err(error("sourceChanged", "来源目录身份发生变化"));
+                    return Err(error(
+                        "sourceChanged",
+                        ui_text!("errors.sourceFolderIdentityChanged"),
+                    ));
                 }
                 Ok(file)
             })
@@ -404,16 +437,21 @@ impl ExportTree {
             .flatten()
         {
             if root.try_exists()? && output.path.starts_with(fs::canonicalize(root)?) {
-                return Err(error("packPath", "输出不能位于来源目录内"));
+                return Err(error(
+                    "packPath",
+                    ui_text!("errors.outputCannotBeInsideSource"),
+                ));
             }
         }
         let mut items = BTreeMap::new();
         let mut trees = vec![];
         for id in selected_ids.iter().collect::<BTreeSet<_>>() {
-            let node = self
-                .nodes
-                .get(id)
-                .ok_or_else(|| error("invalidEntry", "请选择本次发现的条目"))?;
+            let node = self.nodes.get(id).ok_or_else(|| {
+                error(
+                    "invalidEntry",
+                    ui_text!("errors.selectItemsFromTheCurrentScan"),
+                )
+            })?;
             if node.entry.directory {
                 let tree = DirectorySnapshot::selected(&node.source, &node.entry.path, cancel)?;
                 for child in &tree.files {
@@ -430,7 +468,10 @@ impl ExportTree {
                 {
                     return Err(error(
                         "packCollision",
-                        format!("多个来源占用同一导出路径：{}", node.entry.path),
+                        format!(
+                            ui_text!("errors.multipleSourcesShareExportPath"),
+                            path = node.entry.path
+                        ),
                     ));
                 }
             }
@@ -441,12 +482,16 @@ impl ExportTree {
         let mut warnings = vec![];
         for (path, (source, saved_hash)) in items {
             files::cancelled(cancel)?;
-            progress("检查导出文件", records.len() as u64, 0);
+            progress(
+                ui_text!("progress.checkingExportFiles"),
+                records.len() as u64,
+                0,
+            );
             let (hashes, bytes) = files::hashes(&source, cancel)?;
             if saved_hash.is_some() && saved_hash != hashes.sha256 {
                 return Err(error(
                     "sourceChanged",
-                    format!("组内库文件已经变化：{path}"),
+                    format!(ui_text!("errors.groupFileChanged"), path = path),
                 ));
             }
             let is_mod = mod_file(&path);
@@ -545,7 +590,10 @@ impl ExportTree {
                 )
                 .is_some()
             {
-                return Err(error("packCollision", format!("重复导出路径：{path}")));
+                return Err(error(
+                    "packCollision",
+                    format!(ui_text!("errors.duplicateExportPath"), path = path),
+                ));
             }
             records.push(record);
         }
@@ -574,7 +622,10 @@ impl ExportTree {
     }
     fn validate_registration(&self) -> Result<()> {
         if registration(&self.library, &self.source)? != self.registration {
-            return Err(error("stalePlan", "导出来源登记已变化，请重新选择来源"));
+            return Err(error(
+                "stalePlan",
+                ui_text!("errors.exportSourceRegistrationChangedSelectAgain"),
+            ));
         }
         Ok(())
     }
@@ -592,7 +643,7 @@ fn registration(
                 .groups
                 .iter()
                 .find(|g| &g.id == group_id)
-                .ok_or_else(|| error("notFound", "Mod 组已移除"))?;
+                .ok_or_else(|| error("notFound", ui_text!("errors.modGroupRemoved")))?;
             Ok(serde_json::json!([group, library.library_directory()?]))
         }
         PackInspectRequest::Instance { instance_id } => {
@@ -600,7 +651,7 @@ fn registration(
                 .instances
                 .iter()
                 .find(|i| &i.id == instance_id)
-                .ok_or_else(|| error("notFound", "实例已解除管理"))?;
+                .ok_or_else(|| error("notFound", ui_text!("errors.instanceNoLongerManaged")))?;
             let root = catalog
                 .game_roots
                 .iter()
@@ -608,7 +659,10 @@ fn registration(
                 .map(|r| (&r.id, &r.directory, r.isolated));
             Ok(serde_json::json!([instance, root]))
         }
-        _ => Err(error("invalidState", "无效的导出来源")),
+        _ => Err(error(
+            "invalidState",
+            ui_text!("errors.invalidExportSource"),
+        )),
     }
 }
 
@@ -620,12 +674,12 @@ fn category(path: &str) -> &str {
         .to_ascii_lowercase()
         .as_str()
     {
-        "mods" => "模组",
-        "saves" => "存档",
-        "shaderpacks" => "光影",
-        "resourcepacks" => "材质包",
-        "options.txt" | "servers.dat" => "个人数据",
-        _ => "游戏数据",
+        "mods" => ui_text!("backend.mods"),
+        "saves" => ui_text!("backend.worlds"),
+        "shaderpacks" => ui_text!("backend.shaders"),
+        "resourcepacks" => ui_text!("backend.resourcePacks"),
+        "options.txt" | "servers.dat" => ui_text!("backend.personalData"),
+        _ => ui_text!("backend.gameData"),
     }
 }
 fn mod_file(path: &str) -> bool {

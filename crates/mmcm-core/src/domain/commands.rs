@@ -1,3 +1,4 @@
+use super::UiMessage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -5,6 +6,9 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[error("{message}")]
 pub struct CommandError {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub code: String,
     pub message: String,
     pub retryable: bool,
@@ -12,9 +16,11 @@ pub struct CommandError {
 }
 impl CommandError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
+            ui: UiMessage::describe(&message),
             code: code.into(),
-            message: message.into(),
+            message,
             retryable: matches!(
                 code,
                 "busy"
@@ -78,7 +84,7 @@ impl OnlineState {
         } else {
             Err(CommandError::new(
                 "invalidState",
-                "操作状态已变化，请等待最新结果",
+                ui_text!("errors.operationChangedWaitForLatestResult"),
             ))
         }
     }
@@ -103,7 +109,7 @@ impl From<serde_json::Error> for CommandError {
 }
 impl<T> From<std::sync::PoisonError<T>> for CommandError {
     fn from(_: std::sync::PoisonError<T>) -> Self {
-        Self::new("internal", "操作状态锁不可用")
+        Self::new("internal", ui_text!("errors.operationLockUnavailable"))
     }
 }
 

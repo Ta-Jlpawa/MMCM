@@ -88,7 +88,11 @@ impl ResolveContext {
 
 impl OnlineService {
     pub(super) fn find_all(&self, job: &Job, draft: &mut Draft) -> OResult<()> {
-        let target = draft.target.as_ref().ok_or("当前任务不是实例复制")?.clone();
+        let target = draft
+            .target
+            .as_ref()
+            .ok_or(ui_text!("errors.notAnInstanceCopyTask"))?
+            .clone();
         let mut context = ResolveContext::new(self)?;
         for index in 0..draft.rows.len() {
             if draft.rows[index].public.dependency
@@ -268,7 +272,8 @@ impl OnlineService {
                     row.public.selected = Some(c.public.id.clone());
                 }
                 row.public.status = OnlineItemState::Compatible;
-                row.public.message = "原文件兼容目标，不升级".into();
+                row.public.message =
+                    ui_text!("backend.originalCompatibleKeepingThisVersion").into();
                 return Ok(());
             }
         }
@@ -286,7 +291,7 @@ impl OnlineService {
             if platforms.is_empty() {
                 return Err(CommandError::new(
                     "sourceDisabled",
-                    "所有下载源均已关闭，请在设置中开启所需下载源",
+                    ui_text!("errors.enableADownloadSourceInSettings"),
                 ));
             }
             for platform in platforms {
@@ -343,7 +348,8 @@ impl OnlineService {
                         row.public.selected = Some(c.public.id.clone());
                     }
                     row.public.status = OnlineItemState::Compatible;
-                    row.public.message = "精确信息确认原文件兼容，不升级".into();
+                    row.public.message =
+                        ui_text!("backend.originalCompatibilityVerifiedKeepingThisVersion").into();
                     return Ok(());
                 }
                 candidates = self.library_candidates(row, env, context)?;
@@ -352,7 +358,10 @@ impl OnlineService {
                 }
                 let provider = self.provider_for(platform)?;
                 provider.ensure_available().map_err(message)?;
-                let mc = env.minecraft_version.as_deref().ok_or("目标缺少 MC 版本")?;
+                let mc = env
+                    .minecraft_version
+                    .as_deref()
+                    .ok_or(ui_text!("errors.missingTargetMinecraftVersion"))?;
                 let key = format!(
                     "versions:{}:{}:{mc}:{}:{}:{}",
                     platform.key(),
@@ -398,7 +407,10 @@ impl OnlineService {
                         }
                         Err(error) => {
                             if let Some(old) = cached.filter(|v| !v.is_empty()) {
-                                query_warning = Some(format!("查询失败，使用已有缓存：{error}"));
+                                query_warning = Some(format!(
+                                    ui_text!("errors.queryFailedUsingCache"),
+                                    error = error
+                                ));
                                 old
                             } else {
                                 return Err(message(error));
@@ -468,13 +480,13 @@ impl OnlineService {
                 if platform == ModPlatform::Curseforge && checksum_missing {
                     return Err(CommandError::new(
                         "checksumUnavailable",
-                        "CurseForge 文件缺少受支持的 SHA-1 或有效大小，不能自动下载",
+                        ui_text!("errors.noValidCurseForgeSHA1OrSize"),
                     ));
                 }
                 if query_warning.is_some() {
                     return Err(CommandError::new(
                         "network",
-                        "平台查询失败，现有缓存没有可用候选，请重试",
+                        ui_text!("errors.queryFailedAndNoCachedCandidatesAvailable"),
                     ));
                 }
             }
@@ -483,16 +495,16 @@ impl OnlineService {
         row.public.selected = candidates.first().map(|c| c.public.id.clone());
         row.public.message = if !candidates.is_empty() {
             if candidates.iter().all(|c| !c.public.comparable) {
-                "已按固定标识选择候选，无法按版本号比较"
+                ui_text!("backend.selectedByFixedIDCannotCompareVersion")
             } else if candidates[0].public.origin == "library" {
-                "优先复用库内兼容文件"
+                ui_text!("backend.reusingCompatibleLibraryFile")
             } else {
-                "已选择平台适配版本，可展开更换"
+                ui_text!("backend.compatiblePlatformVersionSelectedExpandToChange")
             }
         } else if !identified {
-            "未识别对应平台项目，请通过联网信息关联入口搜索并确认"
+            ui_text!("backend.unknownProjectSearchAndConfirmViaFetch")
         } else {
-            "没有可用的目标文件；可重试或采用原件方案"
+            ui_text!("backend.noTargetFileAvailableRetryOrKeep")
         }
         .into();
         if let Some(warning) = query_warning {

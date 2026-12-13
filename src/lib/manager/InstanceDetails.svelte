@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import type { Selection } from "../components/selection.svelte";
   import FileChoice from "../components/FileChoice.svelte";
   import ActionMenu from "../components/ActionMenu.svelte";
@@ -119,87 +120,87 @@
 </script>
 
 <details class="instance-information" open={!form.id}>
-  <summary>实例信息与目录</summary>
+  <summary>{tr("instances.instanceDetailsAndFolders")}</summary>
   <div class="form-grid">
-    <label>名称<input bind:value={form.name} /> </label>
-    <label>游戏目录<input bind:value={form.directory} /> </label>
-    <button disabled={busy} onclick={actions.pickDirectory}>选择游戏目录</button
+    <label>{tr("common.name")}<input bind:value={form.name} /> </label>
+    <label>{tr("instances.gameFolder")}<input bind:value={form.directory} /> </label>
+    <button disabled={busy} onclick={actions.pickDirectory}>{tr("common.chooseGameFolder")}</button
     >
     <button disabled={busy || !form.directory} onclick={actions.detect}
-      >重新识别环境</button
+      >{tr("instances.detectEnvironment")}</button
     >
     <MinecraftVersionSelect
       bind:value={form.environment.minecraftVersion}
       onchange={() => (form.environment.manual = true)}
     />
     <Dropdown
-      label="加载器"
+      label={tr("common.loader")}
       bind:value={form.environment.loader}
       onchange={() => (form.environment.manual = true)}
       options={instanceLoaders}
     />
     <label
-      >加载器版本<input
+      >{tr("instances.loaderVersion")}<input
         bind:value={form.environment.loaderVersion}
         oninput={() => (form.environment.manual = true)}
       />
     </label>
   </div>
   {#if currentInstance}<p class="instance-mods-path">
-      <span>模组文件夹</span>
+      <span>{tr("instances.modsFolder")}</span>
       <span class="mono">{currentInstance.modsDirectory}</span>
     </p>{/if}
   <label class="check">
     <input
       type="checkbox"
       bind:checked={importMods}
-    />同时将实例内模组导入库（保留实例原文件）</label
+    />{tr("instances.alsoImportModsIntoTheLibrary")}</label
   >
   <button
     class="primary"
     disabled={busy || !form.directory || !form.name}
-    onclick={actions.save}>保存</button
+    onclick={actions.save}>{tr("common.save")}</button
   >
 </details>
 {#if currentInstance}
   {@const unavailable = busy || filesLoading || !!filesError}
   <div class="toolbar instance-actions">
-    <button class="primary" disabled={unavailable} onclick={actions.editStates}>修改实例模组</button>
-    <ActionMenu label="添加模组" disabled={busy} items={[
-      { label: "从模组库追加", run: actions.appendLibrary },
-      { label: "追加 Mod 组", run: actions.appendGroup, disabled: !groupCount },
-      { label: "添加外部文件", run: actions.importExternal },
+    <button class="primary" disabled={unavailable} onclick={actions.editStates}>{tr("instances.manageMods")}</button>
+    <ActionMenu label={tr("instances.addMods")} disabled={busy} items={[
+      { id: "addFromLibrary", label: tr("common.addFromLibrary"), run: actions.appendLibrary },
+      { id: "addModGroup", label: tr("instances.addModGroup"), run: actions.appendGroup, disabled: !groupCount },
+      { id: "addLocalFiles", label: tr("instances.addLocalFiles"), run: actions.importExternal },
     ]} />
-    <ActionMenu label="批量操作" disabled={unavailable || !listReady || !files.length} items={[
-      { label: "导入库", run: choose("导入库", paths => actions.fileAction("import", paths)) },
-      { label: "选中文件建组", run: choose("选中文件建组", actions.createGroup) },
-      { label: "复制到实例", run: choose("复制到实例", actions.copy), disabled: instanceCount < 2 },
-      { label: "联网补充信息", run: choose("联网补充信息", actions.enrich) },
-      { label: "删除", run: choose("从实例删除模组", paths => actions.fileAction("remove", paths)), danger: true },
+    <ActionMenu label={tr("instances.bulkActions")} disabled={unavailable || !listReady || !files.length} items={[
+      { id: "importToLibrary", label: tr("instances.importToLibrary"), run: choose(tr("instances.importToLibrary"), paths => actions.fileAction("import", paths)) },
+      { id: "createGroup", label: tr("instances.createGroup"), run: choose(tr("instances.createGroup"), actions.createGroup) },
+      { id: "copyToInstance", label: tr("common.copyToInstance"), run: choose(tr("common.copyToInstance"), actions.copy), disabled: instanceCount < 2 },
+      { id: "fetchModInfo", label: tr("common.fetchModInfo"), run: choose(tr("common.fetchModInfo"), actions.enrich) },
+      { id: "delete", label: tr("common.delete"), run: choose(tr("instances.deleteModsFromInstance"), paths => actions.fileAction("remove", paths)), danger: true },
     ]} />
     <span class="spacer"></span>
-    <ActionMenu label="实例管理" items={[
-      { label: "游戏文件夹", run: () => actions.openFolder(false) },
-      { label: "模组文件夹", run: () => actions.openFolder(true) },
-      { label: "操作记录", run: actions.records },
-      { label: "迁移设置与数据", run: actions.migrate, disabled: busy || instanceCount < 2 },
-      { label: "删除实例", run: actions.remove, disabled: busy, danger: true },
+    <ActionMenu label={tr("instances.manageInstance")} items={[
+      { id: "modsFolderLabel", label: tr("instances.modsFolderLabel"), run: () => actions.openFolder(false) },
+      { id: "modsFolder", label: tr("instances.modsFolder"), run: () => actions.openFolder(true) },
+      { id: "history", label: tr("instances.history"), run: actions.records },
+      { id: "migrateSettingsAndData", label: tr("common.migrateSettingsAndData"), run: actions.migrate, disabled: busy || instanceCount < 2 },
+      { id: "deleteInstance", label: tr("common.deleteInstance"), run: actions.remove, disabled: busy, danger: true },
     ]} />
   </div>
   <div class="filters">
     <label class="grow"
-      >搜索<input
+      >{tr("common.search")}<input
         bind:value={libraryBrowser.search}
         oninput={() => (libraryBrowser.page = 0)}
-        placeholder="名称或模组 ID"
+        placeholder={tr("instances.nameOrModID")}
       />
     </label>
   </div>
   {#if filesLoading || !listReady}<p class="muted" role="status">
-      {files.length ? "正在检查文件变化…" : "正在读取实例模组…"}
+      {files.length ? tr("instances.checkingForFileChanges") : tr("instances.readingInstanceMods")}
     </p>{/if}
   {#if filesError}<div class="banner error" role="alert">
-      {filesError}。可点击刷新重试；已有列表仅供参考。
+      {tr("instances.refreshToRetryTheListMay", { reason: filesError })}
     </div>{/if}
   <div class="file-panel instance-files" aria-busy={filesLoading || !listReady || rendered < pageFiles.length}>
     {#each pageFiles.slice(0, rendered) as f (f.path)}
@@ -209,10 +210,10 @@
         {/if}
         <ModFileInfo file={f} {tags} oninspect={f.mods.length && !busy && !filesLoading && !filesError ? () => actions.editConfig(f) : undefined} />
         <ModVersions file={f} />
-        <span class="badge">{f.enabled ? "启用" : "禁用"}</span>
+        <span class="badge">{f.enabled ? tr("common.enabled") : tr("common.disabled")}</span>
       </div>
     {/each}{#if listReady && !files.length && !filesLoading && !filesError}
-      <p class="empty">实例中没有受管理的模组文件。</p>
+      <p class="empty">{tr("instances.thisInstanceHasNoManagedMods")}</p>
     {/if}
   </div>
   {#if listReady}{@render pagination()}{/if}{/if}
@@ -221,12 +222,12 @@
   <footer class="pagination">
     <button
       disabled={libraryBrowser.page === 0}
-      onclick={() => libraryBrowser.page--}>上一页</button
+      onclick={() => libraryBrowser.page--}>{tr("common.previous")}</button
     >
     <span>{libraryBrowser.page + 1} / {pageCount}</span>
     <button
       disabled={libraryBrowser.page + 1 >= pageCount}
-      onclick={() => libraryBrowser.page++}>下一页</button
+      onclick={() => libraryBrowser.page++}>{tr("common.next")}</button
     >
   </footer>
 {/snippet}

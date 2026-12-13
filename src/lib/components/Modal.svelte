@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { onDestroy, type Snippet } from "svelte";
   import { finishPageMotion } from "./motion";
   let {
@@ -52,7 +53,7 @@
           onclick={() => {
             open = false;
           }}
-          aria-label={`关闭${title}`}>关闭</button
+          aria-label={tr("common.closeLabel", { name: title })}>{tr("common.close")}</button
         >
       {/if}
     </header>

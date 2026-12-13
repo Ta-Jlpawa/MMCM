@@ -9,6 +9,9 @@ description = "MMCM 配置管理核心，独立于桌面窗口与前端框架"
 transaction-test-hooks = []
 performance-test-hooks = []
 
+[build-dependencies]
+serde_json.workspace = true
+
 [dependencies]
 serde.workspace = true
 rusqlite.workspace = true

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import Dropdown from "../components/Dropdown.svelte";
   import type { OnlineCandidate } from "../generated/Online";
   let {
@@ -12,12 +13,12 @@
     label: string;
     onchange: (id: string) => void;
   } = $props();
-  const groups = [
-    { id: "release", label: "Release" },
-    { id: "beta", label: "Beta" },
-    { id: "alpha", label: "Alpha" },
-    { id: "unknown", label: "未声明渠道" },
-  ];
+  const groups = $derived([
+    { id: "release", label: tr("online.release") },
+    { id: "beta", label: tr("online.beta") },
+    { id: "alpha", label: tr("online.alpha") },
+    { id: "unknown", label: tr("common.noChannelSpecified") },
+  ]);
   const options = $derived(
     candidates.map((candidate) => ({
       value: candidate.id,
@@ -26,7 +27,7 @@
         (candidate.platform
           ? ` · ${candidate.platform === "curseforge" ? "CurseForge" : "Modrinth"}`
           : ""),
-      description: candidate.comparable ? undefined : "版本号无法比较",
+      description: candidate.comparable ? undefined : tr("common.versionsCannotBeCompared"),
       group: groups.some((group) => group.id === candidate.channel)
         ? candidate.channel
         : "unknown",
@@ -43,9 +44,9 @@
     {groups}
     hideLabel
     searchable
-    placeholder="选择版本"
-    searchPlaceholder="搜索模组版本…"
-    empty="未找到匹配版本"
+    placeholder={tr("common.chooseVersion")}
+    searchPlaceholder={tr("common.searchModVersions")}
+    empty={tr("common.noMatchingVersions")}
   />
 </div>
 

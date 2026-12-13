@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { tooltip } from "./tooltip";
   let {
     label,
@@ -10,7 +11,7 @@
 <button
   type="button"
   class="info-hint"
-  aria-label={`查看${label}详细说明`}
+  aria-label={tr("common.moreAbout", { name: label })}
   use:tooltip={text}
 >
   <svg

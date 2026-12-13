@@ -2,7 +2,7 @@
 
 import type { LoaderKind } from './Instances';
 import type { FileRef } from './Online';
-import type { ChangeScope, CommandError } from './Commands';
+import type { UiMessage, ChangeScope, CommandError } from './Commands';
 
 export type PackEstimate = { files: number, bytes: number, };
 
@@ -52,4 +52,4 @@ export type PackOutcome = { instanceId: string | null, output: string | null, ja
 
 export type PackDownloadProgress = { activeFiles: Array<string>, doneBytes: number, totalBytes: number | null, };
 
-export type PackProgress = { id: string, revision: number, state: PackState, phase: string, currentFile: string | null, doneBytes: number, totalBytes: number | null, download: PackDownloadProgress | null, completedFiles: number, totalFiles: number, question: PackQuestion | null, error: CommandError | null, outcome: PackOutcome | null, };
+export type PackProgress = { ui?: UiMessage, id: string, revision: number, state: PackState, phase: string, currentFile: string | null, doneBytes: number, totalBytes: number | null, download: PackDownloadProgress | null, completedFiles: number, totalFiles: number, question: PackQuestion | null, error: CommandError | null, outcome: PackOutcome | null, };

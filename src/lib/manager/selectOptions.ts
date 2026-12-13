@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { LoaderKind } from "../generated/Instances";
 import type { DropdownOption } from "../components/dropdown";
 
@@ -7,19 +8,19 @@ const supportedLoaders: DropdownOption<LoaderKind>[] = [
   { value: "neoForge", label: "NeoForge" },
 ];
 export const groupLoaders: DropdownOption<LoaderKind>[] = [
-  { value: "unknown", label: "请选择加载器", disabled: true },
+  { value: "unknown", get label() { return tr("common.chooseLoader"); }, disabled: true },
   ...supportedLoaders,
 ];
 export const instanceLoaders: DropdownOption<LoaderKind>[] = [
-  { value: "vanilla", label: "原版", disabled: true },
+  { value: "vanilla", get label() { return tr("common.vanilla"); }, disabled: true },
   ...supportedLoaders,
-  { value: "unknown", label: "未知" },
+  { value: "unknown", get label() { return tr("common.unknown"); } },
 ];
 export const filterLoaders = [
-  { value: "", label: "全部" },
+  { value: "", get label() { return tr("common.all"); } },
   ...supportedLoaders,
 ];
 export const modSortOptions = [
-  { value: "name", label: "名称" },
-  { value: "version", label: "版本文本" },
+  { value: "name", get label() { return tr("common.name"); } },
+  { value: "version", get label() { return tr("common.versionText"); } },
 ];

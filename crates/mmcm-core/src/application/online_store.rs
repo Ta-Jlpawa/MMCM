@@ -291,10 +291,14 @@ impl OnlineStore {
             .optional()
             .map_err(|e| e.to_string())?;
         if marker.is_none() {
-            let path = std::path::Path::new(self.main.path().ok_or("主库路径不可用")?)
-                .parent()
-                .ok_or("主库目录不可用")?
-                .join("schema-backups");
+            let path = std::path::Path::new(
+                self.main
+                    .path()
+                    .ok_or(ui_text!("errors.libraryPathUnavailable"))?,
+            )
+            .parent()
+            .ok_or(ui_text!("errors.libraryFolderUnavailable"))?
+            .join("schema-backups");
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
             let _guard =
                 crate::storage::platform::directory_guard(&path).map_err(|e| e.to_string())?;
@@ -366,7 +370,7 @@ impl OnlineStore {
     ) -> Result<StoredInformation, String> {
         self.information_many(&[(hash, declarations)])?
             .remove(hash)
-            .ok_or("有效信息未生成".into())
+            .ok_or(ui_text!("errors.noValidInformationGenerated").into())
     }
     pub(super) fn force_information(
         &self,

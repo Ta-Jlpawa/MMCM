@@ -31,7 +31,7 @@ pub fn initialize_database(path: &Path) -> Result<u32, CoreError> {
             if !matches!(backup.step(-1)?, rusqlite::backup::StepResult::Done) {
                 return Err(CoreError::Database(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                    Some("数据库备份尚未完成".to_owned()),
+                    Some(ui_text!("errors.databaseBackupIncomplete").to_owned()),
                 )));
             }
         }

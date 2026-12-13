@@ -13,13 +13,18 @@ pub(crate) fn hash_if_exists(path: &Path) -> Result<Option<String>> {
 }
 pub(crate) fn resolve_directory(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() {
-        return Err(rule("目录需要绝对路径"));
+        return Err(rule(ui_text!("errors.useAnAbsoluteFolderPath")));
     }
     if path.exists() {
         return Ok(GameDirectory::open(path)?.path().to_owned());
     }
-    let parent = GameDirectory::open(path.parent().ok_or_else(|| rule("父目录不存在"))?)?;
-    let name = path.file_name().ok_or_else(|| rule("目录名无效"))?;
+    let parent = GameDirectory::open(
+        path.parent()
+            .ok_or_else(|| rule(ui_text!("errors.parentFolderNotFound")))?,
+    )?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| rule(ui_text!("errors.invalidFolderName")))?;
     crate::storage::game_paths::validate_relative(Path::new(name))?;
     Ok(parent.path().join(name))
 }

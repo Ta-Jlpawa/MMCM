@@ -89,8 +89,10 @@ impl CacheAttempt {
                 return Err(error(
                     "packCache",
                     format!(
-                        "{failure}。恢复原缓存失败，文件保留在 {}。{restore}",
-                        self.backup.display()
+                        ui_text!("errors.cacheRestoreFailedFileKeptAt"),
+                        failure = failure,
+                        path = self.backup.display(),
+                        restore = restore
                     ),
                 ));
             }
@@ -133,11 +135,11 @@ impl RecentCache {
         let Some(key) = cache_key(hashes) else {
             return fetch(target, progress);
         };
-        let lock_error = |_| error("packCache", "整合包文件缓存锁不可用");
+        let lock_error = |_| error("packCache", ui_text!("errors.modpackCacheLockUnavailable"));
         let lock = self
             .locks
             .lock()
-            .map_err(|_| error("packCache", "缓存索引锁不可用"))?
+            .map_err(|_| error("packCache", ui_text!("errors.cacheIndexLockUnavailable")))?
             .entry(key.clone())
             .or_default()
             .clone();

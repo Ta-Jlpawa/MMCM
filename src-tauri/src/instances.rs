@@ -61,7 +61,9 @@ pub async fn instance_pick(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("选择实际游戏目录（包含 mods 与 config）")
+            .set_title(&crate::language::text(
+                "native.chooseTheGameFolderContainingModsAnd",
+            ))
             .blocking_pick_folder()
         else {
             return Ok(None);

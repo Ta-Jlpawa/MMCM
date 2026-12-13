@@ -75,16 +75,25 @@ impl PlatformCredentials {
         let (state, message) = if s.unreadable {
             (
                 "unreadable",
-                "密钥无法在当前 Windows 用户下解密，请重新输入。",
+                ui_text!("errors.cannotDecryptKeyForCurrentWindowsUser"),
             )
         } else if s.key.is_none() {
-            ("missing", "未配置 CurseForge API Key")
+            ("missing", ui_text!("backend.curseforgeAPIKeyNotSet"))
         } else {
             match s.validation {
-                "valid" => ("valid", "API Key 验证通过"),
-                "invalid" => ("invalid", "认证失败，请检查 API Key"),
-                "forbidden" => ("forbidden", "访问被拒绝，请检查密钥权限或平台限制"),
-                _ => ("unverified", "已加密保存，尚未验证"),
+                "valid" => ("valid", ui_text!("backend.apiKeyVerified")),
+                "invalid" => (
+                    "invalid",
+                    ui_text!("errors.authenticationFailedCheckAPIKey"),
+                ),
+                "forbidden" => (
+                    "forbidden",
+                    ui_text!("errors.accessDeniedCheckKeyPermissionsOrPlatform"),
+                ),
+                _ => (
+                    "unverified",
+                    ui_text!("backend.savedEncryptedNotYetVerified"),
+                ),
             }
         };
         PlatformSettingsStatus {
@@ -95,20 +104,19 @@ impl PlatformCredentials {
         }
     }
     pub fn acquire(&self) -> RemoteResult<CredentialLease> {
-        let mut s = self
-            .state
-            .lock()
-            .map_err(|_| RemoteError::new("internal", "凭据状态不可用"))?;
+        let mut s = self.state.lock().map_err(|_| {
+            RemoteError::new("internal", ui_text!("errors.credentialStatusUnavailable"))
+        })?;
         if s.unreadable {
             return Err(RemoteError::new(
                 "credentialUnreadable",
-                "CurseForge 密钥无法解密，请在设置中重新输入",
+                ui_text!("errors.cannotDecryptCurseForgeKeyReenterItIn"),
             ));
         }
         let key = s.key.clone().ok_or_else(|| {
             RemoteError::new(
                 "missingApiKey",
-                "需要 CurseForge API Key，请在设置 → 模组平台设置中配置",
+                ui_text!("errors.setACurseForgeAPIKeyUnderSettings"),
             )
         })?;
         s.active += 1;
@@ -118,14 +126,13 @@ impl PlatformCredentials {
         })
     }
     pub fn save(&self, key: Option<String>) -> RemoteResult<PlatformSettingsStatus> {
-        let mut s = self
-            .state
-            .lock()
-            .map_err(|_| RemoteError::new("internal", "凭据状态不可用"))?;
+        let mut s = self.state.lock().map_err(|_| {
+            RemoteError::new("internal", ui_text!("errors.credentialStatusUnavailable"))
+        })?;
         if s.active > 0 {
             return Err(RemoteError::new(
                 "busy",
-                "CurseForge 请求正在执行，请完成或取消后修改密钥",
+                ui_text!("errors.waitForCurseForgeRequestsToFinishOr"),
             ));
         }
         let key = key.map(|v| v.trim().to_owned());
@@ -134,23 +141,28 @@ impl PlatformCredentials {
         }) {
             return Err(RemoteError::new(
                 "invalidApiKey",
-                "请输入有效的 CurseForge 开发者 API Key",
+                ui_text!("errors.enterAValidCurseForgeDeveloperAPIKey"),
             ));
         }
         let parent = self.path.parent().expect("凭据位于数据目录");
         let _guard = crate::storage::platform::directory_guard(parent)
-            .map_err(|_| RemoteError::new("io", "无法访问凭据目录"))?;
+            .map_err(|_| RemoteError::new("io", ui_text!("errors.cannotAccessCredentialFolder")))?;
         if let Some(key) = &key {
             let encrypted = crypt(key.as_bytes(), true)?;
-            let mut file = tempfile::NamedTempFile::new_in(parent)
-                .map_err(|_| RemoteError::new("io", "无法创建凭据文件"))?;
+            let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| {
+                RemoteError::new("io", ui_text!("errors.cannotCreateCredentialFile"))
+            })?;
             file.write_all(&encrypted)
                 .and_then(|_| file.as_file().sync_all())
-                .map_err(|_| RemoteError::new("io", "无法写入凭据文件"))?;
+                .map_err(|_| {
+                    RemoteError::new("io", ui_text!("errors.cannotWriteCredentialFile"))
+                })?;
             file.persist(&self.path)
-                .map_err(|_| RemoteError::new("io", "无法保存凭据文件"))?;
+                .map_err(|_| RemoteError::new("io", ui_text!("errors.cannotSaveCredentialFile")))?;
         } else if self.path.exists() {
-            fs::remove_file(&self.path).map_err(|_| RemoteError::new("io", "无法清除凭据文件"))?;
+            fs::remove_file(&self.path).map_err(|_| {
+                RemoteError::new("io", ui_text!("errors.cannotRemoveCredentialFile"))
+            })?;
         }
         s.key = key;
         s.unreadable = false;
@@ -212,7 +224,7 @@ fn crypt(input: &[u8], protect: bool) -> RemoteResult<Vec<u8>> {
     if ok == 0 {
         return Err(RemoteError::new(
             "credentialUnreadable",
-            "Windows 凭据加密或解密失败",
+            ui_text!("errors.windowsCredentialEncryptionOrDecryptionFailed"),
         ));
     }
     let bytes =
@@ -226,6 +238,6 @@ fn crypt(input: &[u8], protect: bool) -> RemoteResult<Vec<u8>> {
 fn crypt(_: &[u8], _: bool) -> RemoteResult<Vec<u8>> {
     Err(RemoteError::new(
         "unsupported",
-        "当前平台尚不支持密钥加密保存",
+        ui_text!("errors.encryptedKeyStorageUnsupportedOnThisPlatform"),
     ))
 }

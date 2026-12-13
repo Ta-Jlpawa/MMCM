@@ -85,7 +85,7 @@ impl PackHttp {
         budget: Option<&ModTransfer<'_>>,
     ) -> Result<()> {
         let PackFileSource::Public { hashes, .. } = &file.source else {
-            return Err(error("invalidEntry", "文件没有公开下载地址"));
+            return Err(error("invalidEntry", ui_text!("errors.fileHasNoPublicURL")));
         };
         self.obtain_for_import(
             budget,
@@ -156,12 +156,13 @@ impl PackHttp {
         budget: Option<&ModTransfer<'_>>,
     ) -> Result<()> {
         let PackFileSource::Public { urls, hashes } = &file.source else {
-            return Err(error("invalidEntry", "文件没有公开下载地址"));
+            return Err(error("invalidEntry", ui_text!("errors.fileHasNoPublicURL")));
         };
         let mut platform_urls = Vec::new();
         let mut remaining = Vec::new();
         for raw in urls {
-            let url = Url::parse(raw).map_err(|_| error("packUrl", "下载地址无效"))?;
+            let url = Url::parse(raw)
+                .map_err(|_| error("packUrl", ui_text!("errors.invalidDownloadURL")))?;
             if let Some(platform) = file_platform(&url) {
                 platform_urls.push((platform, url));
             } else {
@@ -262,11 +263,17 @@ impl PackHttp {
             return Err(super::super::platform_sources::source_disabled(*platform).into());
         }
         if issues.is_empty() {
-            Err(error("unavailable", "所有固定下载地址均不可用"))
+            Err(error(
+                "unavailable",
+                ui_text!("errors.allPinnedDownloadURLsUnavailable"),
+            ))
         } else {
             Err(error(
                 "sourcesUnavailable",
-                format!("适用的下载源均不可用。\n{}", issues.join("\n")),
+                format!(
+                    ui_text!("errors.noApplicableSourcesAvailableN"),
+                    detail = issues.join("\n")
+                ),
             ))
         }
     }
@@ -283,8 +290,12 @@ impl PackHttp {
     }
     pub fn json(&self, url: &str, kind: DownloadKind, cancel: &AtomicBool) -> Result<Value> {
         let bytes = self.bytes(url, kind, MAX_MANIFEST, cancel)?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| error("invalidMetadata", "官方元数据不是有效 JSON"))
+        serde_json::from_slice(&bytes).map_err(|_| {
+            error(
+                "invalidMetadata",
+                ui_text!("errors.officialMetadataIsNotValidJSON"),
+            )
+        })
     }
     pub fn bytes(
         &self,
@@ -311,17 +322,17 @@ impl PackHttp {
         loop {
             files::cancelled(cancel)?;
             if start.elapsed() > Duration::from_secs(60) {
-                return Err(error("network", "元数据读取超时"));
+                return Err(error("network", ui_text!("errors.metadataReadTimedOut")));
             }
             let n = response
                 .read(&mut buffer)
-                .map_err(|_| error("network", "读取元数据中断"))?;
+                .map_err(|_| error("network", ui_text!("errors.metadataReadInterrupted")))?;
             if n == 0 {
                 break;
             }
             result.extend_from_slice(&buffer[..n]);
             if result.len() as u64 > limit {
-                return Err(error("packBudget", "元数据超出大小预算"));
+                return Err(error("packBudget", ui_text!("errors.metadataTooLarge")));
             }
         }
         Ok(result)
@@ -375,7 +386,7 @@ impl PackHttp {
             size,
         } = spec;
         if size.is_some_and(|n| n > MAX_FILE) {
-            return Err(error("packBudget", "下载文件超出大小预算"));
+            return Err(error("packBudget", ui_text!("errors.downloadTooLarge")));
         }
         let mut response = self.response(url, kind, cancel)?;
         let mut output = fs::OpenOptions::new()
@@ -389,17 +400,26 @@ impl PackHttp {
             loop {
                 files::cancelled(cancel)?;
                 if started.elapsed() > Duration::from_secs(3600) {
-                    return Err(error("downloadInterrupted", "单文件下载超过一小时，请重试"));
+                    return Err(error(
+                        "downloadInterrupted",
+                        ui_text!("errors.downloadExceededOneHourRetry"),
+                    ));
                 }
-                let n = response
-                    .read(&mut buffer)
-                    .map_err(|_| error("downloadInterrupted", "下载响应体中断，可重试原文件"))?;
+                let n = response.read(&mut buffer).map_err(|_| {
+                    error(
+                        "downloadInterrupted",
+                        ui_text!("errors.downloadInterruptedRetryThisFile"),
+                    )
+                })?;
                 if n == 0 {
                     break;
                 }
                 total += n as u64;
                 if total > size.unwrap_or(MAX_FILE) {
-                    return Err(error("integrity", "下载内容超出声明大小"));
+                    return Err(error(
+                        "integrity",
+                        ui_text!("errors.downloadExceedsDeclaredSizeDetail"),
+                    ));
                 }
                 output.write_all(&buffer[..n])?;
                 progress(total, size.unwrap_or(0));
@@ -420,7 +440,7 @@ impl PackHttp {
         let mut clients = self
             .clients
             .lock()
-            .map_err(|_| error("internal", "下载连接缓存不可用"))?;
+            .map_err(|_| error("internal", ui_text!("errors.connectionCacheUnavailable")))?;
         if let Some((created, client)) = clients.get(&authority)
             && created.elapsed() < Duration::from_secs(60)
         {
@@ -428,10 +448,13 @@ impl PackHttp {
         }
         let addresses: Vec<SocketAddr> = (host, port)
             .to_socket_addrs()
-            .map_err(|_| error("network", "无法解析下载主机"))?
+            .map_err(|_| error("network", ui_text!("errors.cannotResolveDownloadHost")))?
             .collect();
         if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
-            return Err(error("packUrl", "下载主机解析到非公网地址"));
+            return Err(error(
+                "packUrl",
+                ui_text!("errors.downloadHostResolvesToAPrivateAddress"),
+            ));
         }
         // 连接复用仍固定本轮已校验的公网 DNS 结果，不使用系统代理重新解析。
         let client = Client::builder()
@@ -442,7 +465,7 @@ impl PackHttp {
             .redirect(reqwest::redirect::Policy::none())
             .resolve_to_addrs(host, &addresses)
             .build()
-            .map_err(|_| error("network", "无法创建下载连接"))?;
+            .map_err(|_| error("network", ui_text!("errors.cannotCreateDownloadConnection")))?;
         clients.insert(authority, (Instant::now(), client.clone()));
         Ok(client)
     }
@@ -464,7 +487,8 @@ impl PackHttp {
                 checked(response)
             }
         };
-        let mut url = Url::parse(url).map_err(|_| error("packUrl", "下载地址无效"))?;
+        let mut url =
+            Url::parse(url).map_err(|_| error("packUrl", ui_text!("errors.invalidDownloadURL")))?;
         for hop in 0..6 {
             files::cancelled(cancel)?;
             if matches!(kind, DownloadKind::BmclApi) && hop > 0 {
@@ -487,7 +511,7 @@ impl PackHttp {
                     .timeout(Duration::from_secs(3))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
-                    .map_err(|_| error("network", "客户端不可用"))?
+                    .map_err(|_| error("network", ui_text!("errors.clientUnavailable")))?
                     .get(testing);
                 let response = transfer::headers(builder, range)
                     .send()
@@ -500,17 +524,24 @@ impl PackHttp {
             }
             let host = url
                 .host_str()
-                .ok_or_else(|| error("packUrl", "下载地址缺少主机"))?;
+                .ok_or_else(|| error("packUrl", ui_text!("errors.missingDownloadHost")))?;
             let client = self.client(host, url.port_or_known_default().unwrap_or(443))?;
             let response = transfer::headers(client.get(url.clone()), range)
                 .send()
                 .map_err(|e| {
                     let reason = if e.is_timeout() {
-                        "连接或响应超时"
+                        ui_text!("errors.connectionOrResponseTimedOut")
                     } else {
-                        "无法建立连接"
+                        ui_text!("errors.cannotConnect")
                     };
-                    error("network", format!("{host}：{reason}，请检查网络后重试"))
+                    error(
+                        "network",
+                        format!(
+                            ui_text!("errors.checkYourNetworkAndRetry"),
+                            host = host,
+                            reason = reason
+                        ),
+                    )
                 })?;
             if response.status().is_redirection() {
                 url = redirect(&url, &response, kind)?;
@@ -518,7 +549,7 @@ impl PackHttp {
             }
             return check_status(response);
         }
-        Err(error("packUrl", "下载重定向次数超出预算"))
+        Err(error("packUrl", ui_text!("errors.redirectLimitExceeded")))
     }
 }
 fn redirect(base: &Url, response: &Response, kind: DownloadKind) -> Result<Url> {
@@ -526,10 +557,10 @@ fn redirect(base: &Url, response: &Response, kind: DownloadKind) -> Result<Url> 
         .headers()
         .get(reqwest::header::LOCATION)
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| error("packUrl", "无效重定向"))?;
+        .ok_or_else(|| error("packUrl", ui_text!("errors.invalidRedirectDetail")))?;
     let next = base
         .join(value)
-        .map_err(|_| error("packUrl", "无效重定向"))?;
+        .map_err(|_| error("packUrl", ui_text!("errors.invalidRedirectDetail")))?;
     // 官方镜像入口和 CERNET 调度入口可选择节点，普通分发节点只跟随同源跳转。
     if matches!(kind, DownloadKind::BmclApi)
         && base.host_str() != Some(BMCL_HOST)
@@ -537,7 +568,10 @@ fn redirect(base: &Url, response: &Response, kind: DownloadKind) -> Result<Url> 
             && base.path().starts_with("/bmclapi/"))
         && next.origin() != base.origin()
     {
-        return Err(error("packUrl", "BMCLAPI 分发节点跳转到未授权主机"));
+        return Err(error(
+            "packUrl",
+            ui_text!("errors.bmclapiRedirectedToAnUnauthorizedHost"),
+        ));
     }
     Ok(next)
 }
@@ -553,7 +587,7 @@ fn checked(response: Response) -> Result<Response> {
             429 => "rateLimited",
             _ => "network",
         },
-        format!("下载来源返回 HTTP {code}"),
+        format!(ui_text!("errors.downloadSourceReturnedHTTP"), code = code),
     ))
 }
 fn forge_file(url: &Url) -> bool {
@@ -645,7 +679,12 @@ fn environment_fallback<T>(
     };
     fetch(mirror.as_str(), DownloadKind::BmclApi).map_err(|mut e| {
         if e.code != "cancelled" {
-            e.message = format!("官方源：{}。BMCLAPI：{}", official.message, e.message);
+            e.message = format!(
+                ui_text!("errors.officialBMCLAPI"),
+                official = official.message,
+                mirror = e.message
+            );
+            e.ui = crate::domain::UiMessage::describe(&e.message);
         }
         e
     })
@@ -658,7 +697,10 @@ fn validate_https(url: &Url, allow_node_port: bool) -> Result<()> {
         || url.password().is_some()
         || url.fragment().is_some()
     {
-        return Err(error("packUrl", "只支持无凭据的 HTTPS 公网下载"));
+        return Err(error(
+            "packUrl",
+            ui_text!("errors.onlyPublicHTTPSDownloadsWithoutCredentialsAre"),
+        ));
     }
     if url.query_pairs().any(|(k, _)| {
         matches!(
@@ -666,7 +708,10 @@ fn validate_https(url: &Url, allow_node_port: bool) -> Result<()> {
             "api-key" | "apikey" | "access_token" | "password"
         )
     }) {
-        return Err(error("packUrl", "下载地址不能携带私有凭据"));
+        return Err(error(
+            "packUrl",
+            ui_text!("errors.downloadURLCannotContainCredentials"),
+        ));
     }
     Ok(())
 }
@@ -676,7 +721,7 @@ pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
     if matches!(kind, DownloadKind::PackWithoutModrinth) && host == "cdn.modrinth.com" {
         return Err(error(
             "sourceDisabled",
-            "Modrinth 下载源已关闭，请在设置中开启",
+            ui_text!("errors.enableModrinthInSettings"),
         ));
     }
     let common = matches!(
@@ -712,7 +757,10 @@ pub fn validate_url(url: &Url, kind: DownloadKind) -> Result<()> {
     if !allowed {
         return Err(error(
             "unsupportedDownloadHost",
-            format!("未支持的下载主机：{host}；可提供摘要一致的本地文件"),
+            format!(
+                ui_text!("errors.unsupportedHostChooseALocalFileWith"),
+                host = host
+            ),
         ));
     }
     Ok(())

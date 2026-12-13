@@ -1,3 +1,5 @@
+import { message as uiText } from "../i18n/messages";
+import { tr } from "../i18n";
 import type { CommandError } from "../generated/Commands";
 
 export function isCommandError(error: unknown): error is CommandError {
@@ -11,9 +13,9 @@ export function isCommandError(error: unknown): error is CommandError {
 export function formatError(error: unknown): string {
   if (isCommandError(error)) {
     return [
-      error.message,
-      ...(error.residuals || []).map((p) => `保留位置：${p}`),
+      uiText(error.message, error.ui),
+      ...(error.residuals || []).map((p) => tr("common.retainedAt", { path: p })),
     ].join("\n");
   }
-  return error instanceof Error ? error.message : String(error);
+  return uiText(error instanceof Error ? error.message : String(error));
 }

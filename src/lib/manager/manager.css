@@ -207,6 +207,7 @@ small {
   padding: 9px 10px;
   min-height: 42px;
 }
+.nav-label { overflow-wrap: anywhere; }
 .navigation nav svg,
 .refresh-button svg {
   width: 18px;
@@ -731,6 +732,7 @@ dd {
   min-height: 160px;
 }
 .settings-panel {
+  overflow-wrap: anywhere;
   width: 100%;
   max-width: 960px;
   min-width: 0;
@@ -1249,6 +1251,12 @@ textarea {
   }
   .overview {
     padding: 20px 16px;
+  }
+  :root:lang(en) .manager-shell { grid-template-columns: 166px minmax(0, 1fr); }
+  :root:lang(en) .navigation nav button {
+    padding-inline: 7px;
+    column-gap: 5px;
+    font-size: 13px;
   }
   .navigation {
     padding: 18px 9px;

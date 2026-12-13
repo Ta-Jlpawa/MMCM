@@ -43,19 +43,19 @@ impl LibraryService {
             .game_roots
             .iter()
             .find(|r| r.id == id)
-            .ok_or_else(|| rule("游戏目录不存在"))?
+            .ok_or_else(|| rule(ui_text!("errors.gameFolderNotFound")))?
             .clone();
         let game_root = GameDirectory::open(Path::new(&root.directory))?;
         let versions = game_root.path().join("versions");
         let version_guard = platform::directory_guard(&versions)
-            .map_err(|_| rule("所选目录下没有可访问的 versions 目录"))?;
+            .map_err(|_| rule(ui_text!("errors.noAccessibleVersionsFolderHere")))?;
         capture_root(plan, game_root.path())?;
         capture_root(plan, &versions)?;
         let mut entries = fs::read_dir(&versions)?
             .take(5001)
             .collect::<std::io::Result<Vec<_>>>()?;
         if entries.len() > 5000 {
-            return Err(rule("versions 条目超过单次扫描上限 5000"));
+            return Err(rule(ui_text!("errors.moreThan5000EntriesInVersions")));
         }
         entries.sort_by_key(|entry| entry.file_name());
         let mut candidates = Vec::new();
@@ -79,7 +79,7 @@ impl LibraryService {
             let value = (|| -> Result<serde_json::Value> {
                 let file = scan::open_read(&resolved.path)?;
                 if file.metadata()?.len() > 2 * 1024 * 1024 {
-                    return Err(rule("版本 JSON 过大"));
+                    return Err(rule(ui_text!("errors.versionJSONTooLarge")));
                 }
                 let before = binary_files::hash_file(&resolved.path)?.0;
                 let mut bytes = Vec::new();
@@ -94,10 +94,10 @@ impl LibraryService {
                             .get("inheritsFrom")
                             .is_some_and(serde_json::Value::is_string))
                 {
-                    return Err(rule("版本 JSON 缺少 id"));
+                    return Err(rule(ui_text!("errors.missingVersionJSONId")));
                 }
                 if binary_files::hash_file(&resolved.path)?.0 != before {
-                    return Err(rule("扫描时版本 JSON 已变化"));
+                    return Err(rule(ui_text!("errors.versionJSONChangedDuringScan")));
                 }
                 plan.checks.insert(resolved.path.clone(), Some(before));
                 Ok(value)
@@ -176,9 +176,9 @@ impl LibraryService {
                     "{}：{}",
                     candidate.name,
                     if candidate.environment.loader == LoaderKind::Vanilla {
-                        "原版游戏，不支持直接加载模组"
+                        ui_text!("errors.vanillaMinecraftDoesNotLoadModsDirectly")
                     } else {
-                        "未知或不受支持的加载器"
+                        ui_text!("errors.unknownOrUnsupportedLoader")
                     }
                 ));
                 continue;
@@ -192,8 +192,8 @@ impl LibraryService {
                         != serde_json::to_value(&candidate.environment)?
                     {
                         plan.preview.changes.push(format!(
-                            "更新自动识别环境：{}",
-                            plan.next.instances[index].name
+                            ui_text!("backend.updateDetectedEnvironment"),
+                            name = plan.next.instances[index].name
                         ));
                     }
                     plan.next.instances[index].environment = candidate.environment;
@@ -215,8 +215,9 @@ impl LibraryService {
                 environment: candidate.environment,
             };
             plan.preview.changes.push(format!(
-                "登记实例 {} · mods：{}",
-                instance.name, instance.mods_directory
+                ui_text!("backend.registerInstanceMods"),
+                name = instance.name,
+                path = instance.mods_directory
             ));
             known.insert(key, plan.next.instances.len());
             plan.next.instances.push(instance);
@@ -225,20 +226,25 @@ impl LibraryService {
         regroup(&mut plan.next);
         self.check_overlap(&plan.next)?;
         plan.preview.changes.push(format!(
-            "扫描游戏目录 {}：新增 {added} 个，复用 {reused} 个实例",
-            root.directory
+            ui_text!("backend.scanGameFolderNewExistingInstances"),
+            path = root.directory,
+            added = added,
+            reused = reused
         ));
         if reused > 0 {
-            plan.preview
-                .notices
-                .push("已登记实例自动归组，保留名称、手动环境和已登记的 mods 路径；重新扫描可更新自动识别的环境".into());
+            plan.preview.notices.push(
+                ui_text!("backend.existingInstancesKeepNamesManualEnvironmentSettings").into(),
+            );
         }
         if skipped > 0 {
             plan.preview.notices.push(format!(
-                "跳过 {skipped} 个缺少有效同名版本 JSON 或不可安全读取的目录"
+                ui_text!("backend.skippedFoldersWithoutAValidMatchingVersion"),
+                skipped = skipped
             ));
         }
-        plan.preview.notices.push("仅登记实例；不创建 mods、不导入模组、不启动游戏。后续版本变化请主动重新扫描；未找到的旧实例保留登记。".into());
+        plan.preview
+            .notices
+            .push(ui_text!("backend.registrationOnlyNoModsFolderCreationImports").into());
         Ok(())
     }
 }

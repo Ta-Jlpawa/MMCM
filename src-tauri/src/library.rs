@@ -194,7 +194,10 @@ pub async fn library_pick(
             picker.blocking_pick_folder().into_iter().collect()
         } else {
             picker
-                .add_filter("模组文件", &["jar", "disabled"])
+                .add_filter(
+                    &crate::language::text("native.modFiles"),
+                    &["jar", "disabled"],
+                )
                 .blocking_pick_files()
                 .unwrap_or_default()
         };

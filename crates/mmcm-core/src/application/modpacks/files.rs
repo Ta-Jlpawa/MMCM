@@ -32,7 +32,10 @@ impl FileStamp {
 }
 pub fn cancelled(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::SeqCst) {
-        Err(error("cancelled", "整合包操作已取消"))
+        Err(error(
+            "cancelled",
+            ui_text!("errors.modpackOperationCancelled"),
+        ))
     } else {
         Ok(())
     }
@@ -61,7 +64,10 @@ pub(super) fn archive_sha256(
     use std::io::Seek;
     let size = input.metadata()?.len();
     if size > crate::adapters::modpack::MAX_ARCHIVE {
-        return Err(error("packBudget", "整合包归档超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.modpackArchiveTooLarge"),
+        ));
     }
     input.rewind()?;
     let mut digest = Sha256::new();
@@ -75,13 +81,19 @@ pub(super) fn archive_sha256(
         }
         total += n as u64;
         if total > size {
-            return Err(error("sourceChanged", "整合包来源文件已变化"));
+            return Err(error(
+                "sourceChanged",
+                ui_text!("errors.modpackSourceChanged"),
+            ));
         }
         digest.update(&buffer[..n]);
         progress(total, size);
     }
     if total != size {
-        return Err(error("sourceChanged", "整合包来源文件已变化"));
+        return Err(error(
+            "sourceChanged",
+            ui_text!("errors.modpackSourceChanged"),
+        ));
     }
     Ok(format!("{:x}", digest.finalize()))
 }
@@ -109,9 +121,12 @@ pub fn digest_limit(
         }
         total = total
             .checked_add(n as u64)
-            .ok_or_else(|| error("packBudget", "文件大小溢出"))?;
+            .ok_or_else(|| error("packBudget", ui_text!("errors.fileSizeOverflow")))?;
         if total > limit {
-            return Err(error("packBudget", "文件超出整合包预算"));
+            return Err(error(
+                "packBudget",
+                ui_text!("errors.fileExceedsModpackLimit"),
+            ));
         }
         sha1.update(&buffer[..n]);
         sha256.update(&buffer[..n]);
@@ -156,7 +171,10 @@ pub fn verify_limit(
 ) -> Result<PackHashes> {
     let (actual, len) = digest_limit(&mut open(path)?, limit, cancel, &mut |_, _| {})?;
     if !matches(&actual, expected) || size.is_some_and(|n| n != len) {
-        return Err(error("integrity", "文件大小或摘要不匹配"));
+        return Err(error(
+            "integrity",
+            ui_text!("errors.fileSizeOrDigestMismatch"),
+        ));
     }
     Ok(actual)
 }
@@ -172,9 +190,13 @@ pub(super) fn verify_shared(
     if matches(&actual, expected) && size.is_none_or(|size| size == bytes) {
         return Ok(());
     }
-    let mut detail = format!("已有共享文件与指定环境不一致：{name}。实际大小 {bytes} 字节");
+    let mut detail = format!(
+        ui_text!("errors.sharedFileMismatch"),
+        name = name,
+        bytes = bytes
+    );
     if let Some(size) = size {
-        detail.push_str(&format!("，预期 {size} 字节"));
+        detail.push_str(&format!(ui_text!("errors.expectedBytes"), size = size));
     }
     for (algorithm, expected, actual) in [
         ("SHA-1", &expected.sha1, &actual.sha1),
@@ -184,7 +206,12 @@ pub(super) fn verify_shared(
         if let (Some(expected), Some(actual)) = (expected, actual)
             && !expected.eq_ignore_ascii_case(actual)
         {
-            detail.push_str(&format!("。{algorithm} 预期 {expected}，实际 {actual}"));
+            detail.push_str(&format!(
+                ui_text!("errors.expectedActual"),
+                algorithm = algorithm,
+                expected = expected,
+                actual = actual
+            ));
         }
     }
     record_conflict(&detail, actual, bytes);
@@ -210,7 +237,10 @@ pub fn copy_limit(
     let mut input = open(source)?;
     let length = input.metadata()?.len();
     if length > limit {
-        return Err(error("packBudget", "文件超出整合包预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.fileExceedsModpackLimit"),
+        ));
     }
     let mut output = fs::OpenOptions::new()
         .write(true)
@@ -227,14 +257,20 @@ pub fn copy_limit(
             }
             total += n as u64;
             if total > length {
-                return Err(error("sourceChanged", "来源文件发生变化"));
+                return Err(error(
+                    "sourceChanged",
+                    ui_text!("errors.sourceFileChangedDetail"),
+                ));
             }
             output.write_all(&buffer[..n])?;
             progress(total, length);
         }
         output.sync_all()?;
         if total != length {
-            return Err(error("sourceChanged", "来源文件发生变化"));
+            return Err(error(
+                "sourceChanged",
+                ui_text!("errors.sourceFileChangedDetail"),
+            ));
         }
         Ok(())
     })();
@@ -266,8 +302,12 @@ pub fn mkdir_parents(root: &Path, path: &str) -> Result<Vec<fs::File>> {
             return Err(failure.into());
         }
         guards.push(
-            crate::storage::platform::directory_guard(&current)
-                .map_err(|_| error("packPath", "目标目录包含链接或无效路径"))?,
+            crate::storage::platform::directory_guard(&current).map_err(|_| {
+                error(
+                    "packPath",
+                    ui_text!("errors.destinationContainsALinkOrInvalidPath"),
+                )
+            })?,
         );
     }
     Ok(guards)
@@ -279,17 +319,24 @@ pub fn inventory(root: &Path, cancel: &AtomicBool) -> Result<Vec<(String, PackHa
     let mut total = 0u64;
     while let Some(dir) = pending.pop() {
         cancelled(cancel)?;
-        let _guard = crate::storage::platform::directory_guard(&dir)
-            .map_err(|_| error("packPath", "目录包含链接或重解析点"))?;
+        let _guard = crate::storage::platform::directory_guard(&dir).map_err(|_| {
+            error(
+                "packPath",
+                ui_text!("errors.folderContainsALinkOrReparsePoint"),
+            )
+        })?;
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             count += 1;
             if count > crate::adapters::modpack::MAX_ENTRIES {
-                return Err(error("packBudget", "文件数量超过预算"));
+                return Err(error("packBudget", ui_text!("errors.tooManyFilesDetail")));
             }
             let metadata = fs::symlink_metadata(entry.path())?;
             if metadata.file_type().is_symlink() {
-                return Err(error("packPath", "不支持符号链接"));
+                return Err(error(
+                    "packPath",
+                    ui_text!("errors.symbolicLinksUnsupported"),
+                ));
             }
             if metadata.is_dir() {
                 pending.push(entry.path());
@@ -297,20 +344,23 @@ pub fn inventory(root: &Path, cancel: &AtomicBool) -> Result<Vec<(String, PackHa
                 let name = entry
                     .path()
                     .strip_prefix(root)
-                    .map_err(|_| error("packPath", "文件越界"))?
+                    .map_err(|_| error("packPath", ui_text!("errors.fileOutsideAllowedLocation")))?
                     .to_string_lossy()
                     .replace('\\', "/");
                 total = total
                     .checked_add(metadata.len())
-                    .ok_or_else(|| error("packBudget", "目录大小溢出"))?;
+                    .ok_or_else(|| error("packBudget", ui_text!("errors.folderSizeOverflow")))?;
                 if total > crate::adapters::modpack::MAX_EXPANDED {
-                    return Err(error("packBudget", "目录大小超出预算"));
+                    return Err(error(
+                        "packBudget",
+                        ui_text!("errors.folderExceedsSizeLimit"),
+                    ));
                 }
                 let (h, n) = hashes(&entry.path(), cancel)?;
                 result.push((relative(&name)?, h, n));
             }
             if pending.len() + result.len() > crate::adapters::modpack::MAX_ENTRIES {
-                return Err(error("packBudget", "文件数量超过预算"));
+                return Err(error("packBudget", ui_text!("errors.tooManyFilesDetail")));
             }
         }
     }

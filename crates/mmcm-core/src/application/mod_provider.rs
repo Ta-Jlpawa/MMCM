@@ -25,7 +25,10 @@ impl From<RemoteError> for CommandError {
 pub type RemoteResult<T> = Result<T, RemoteError>;
 pub fn cancelled(cancel: &AtomicBool) -> RemoteResult<()> {
     if cancel.load(Ordering::Relaxed) {
-        Err(RemoteError::new("cancelled", "任务已取消"))
+        Err(RemoteError::new(
+            "cancelled",
+            ui_text!("errors.taskCancelled"),
+        ))
     } else {
         Ok(())
     }
@@ -77,7 +80,7 @@ pub trait ModProvider: Send + Sync {
     fn pack_file(&self, _reference: &FileRef, _cancel: &AtomicBool) -> RemoteResult<FixedPackFile> {
         Err(RemoteError::new(
             "unsupportedPackReference",
-            "平台未实现整合包固定引用",
+            ui_text!("errors.platformDoesNotSupportPinnedPackReferences"),
         ))
     }
     fn download_pack_file(
@@ -90,7 +93,7 @@ pub trait ModProvider: Send + Sync {
     ) -> RemoteResult<()> {
         Err(RemoteError::new(
             "unsupportedPackReference",
-            "平台未实现整合包文件下载",
+            ui_text!("errors.platformDoesNotSupportPackDownloads"),
         ))
     }
     fn download_pack_file_with_budget(

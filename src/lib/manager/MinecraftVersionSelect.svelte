@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import Dropdown from "../components/Dropdown.svelte";
   import {
     minecraftVersions,
@@ -10,8 +11,8 @@
   let {
     value = $bindable<string | null>(null),
     onchange,
-    label = "MC 版本",
-    placeholder = "请选择 MC 版本",
+    label,
+    placeholder,
     compact = false,
   }: {
     value?: string | null;
@@ -31,9 +32,9 @@
       value: string | null;
       label: string;
       description?: string;
-    }[] = [{ value: null, label: placeholder }];
+    }[] = [{ value: null, label: placeholder ?? tr("common.chooseMCVersion") }];
     if (value && !versions.some((version) => version.id === value)) {
-      items.push({ value, label: value, description: "当前声明" });
+      items.push({ value, label: value, description: tr("common.currentDeclaration") });
     }
     return items.concat(
       versions.map((version) => ({ value: version.id, label: version.id })),
@@ -44,13 +45,13 @@
 <div class="minecraft-version-setting" class:compact>
   <Dropdown
     bind:value
-    {label}
-    {placeholder}
+    label={label ?? tr("common.mcVersion")}
+    placeholder={placeholder ?? tr("common.chooseMCVersion")}
     {options}
     searchable
-    searchPlaceholder="搜索版本名称…"
-    empty="未找到匹配版本"
-    status={$versionsLoading ? "正在更新版本列表…" : ""}
+    searchPlaceholder={tr("common.searchVersions")}
+    empty={tr("common.noMatchingVersions")}
+    status={$versionsLoading ? tr("common.updatingVersionList") : ""}
     onopen={() => void updateMinecraftVersions()}
     {onchange}
   />

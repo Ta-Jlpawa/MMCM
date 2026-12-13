@@ -43,10 +43,9 @@ impl Budget {
         loop {
             cancelled(cancel)?;
             let wait = {
-                let mut s = self
-                    .state
-                    .lock()
-                    .map_err(|_| RemoteError::new("internal", "请求调度不可用"))?;
+                let mut s = self.state.lock().map_err(|_| {
+                    RemoteError::new("internal", ui_text!("errors.requestSchedulerUnavailable"))
+                })?;
                 let now = Instant::now();
                 if s.reset.is_some_and(|end| end <= now) {
                     s.remaining = None;
@@ -61,7 +60,10 @@ impl Budget {
                 if wait > Duration::from_secs(60) {
                     return Err(RemoteError::new(
                         "rateLimited",
-                        format!("平台配额暂不可用，请约 {} 秒后重试", wait.as_secs()),
+                        format!(
+                            ui_text!("errors.platformQuotaUnavailableRetryInAboutSeconds"),
+                            seconds = wait.as_secs()
+                        ),
                     ));
                 }
                 if wait.is_zero() && s.active < 2 {

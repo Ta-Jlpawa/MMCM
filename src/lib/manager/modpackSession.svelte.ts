@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { notify } from "../components/toasts";
 import type { ChangeScope } from "../generated/Commands";
@@ -159,9 +160,9 @@ export class ModpackSession {
       if (this.view.outcome) {
         const outcome = this.view.outcome;
         notify(
-          outcome.instanceId
-            ? `导入完成${outcome.skippedMods.length ? `，已跳过 ${outcome.skippedMods.length} 个模组` : ""}`
-            : "整合包已导出",
+          () => outcome.instanceId
+            ? (outcome.skippedMods.length ? tr("modpacks.skipped", { count: outcome.skippedMods.length }) : tr("modpacks.imported"))
+            : tr("modpacks.modpackExported"),
         );
         if (outcome.scope.catalog) await this.changed(outcome.scope);
       }

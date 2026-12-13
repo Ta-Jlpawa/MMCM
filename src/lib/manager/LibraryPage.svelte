@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr, format } from "../i18n";
   import type { Selection } from "../components/selection.svelte";
   import FileChoice from "../components/FileChoice.svelte";
   import { expand, reveal } from "../components/motion";
@@ -53,77 +55,77 @@
 </script>
 
 <div class="toolbar library-actions">
-  <button class="primary" disabled={busy} onclick={onimport}>导入模组</button>
+  <button class="primary" disabled={busy} onclick={onimport}>{tr("common.importMods")}</button>
   <button disabled={busy || !model.matching.length}
-    onclick={() => choose("移除模组", ids => propose({ kind: "deleteFiles", ids }))}>移除模组</button>
+    onclick={() => choose(tr("library.removeMods"), ids => propose({ kind: "deleteFiles", ids }))}>{tr("library.removeMods")}</button>
   <button disabled={busy || !model.matching.length}
-    onclick={() => choose("替换库内文件", ids => onreplace(ids[0]), true)}>替换库内文件</button>
+    onclick={() => choose(tr("common.replaceFile"), ids => onreplace(ids[0]), true)}>{tr("common.replaceFile")}</button>
   <button disabled={busy || !model.matching.length}
-    onclick={() => choose("联网补充信息", files =>
-      startOnline({ kind: "enrich", instanceId: null, files, refresh: true }))}>联网补充信息</button>
+    onclick={() => choose(tr("common.fetchModInfo"), files =>
+      startOnline({ kind: "enrich", instanceId: null, files, refresh: true }))}>{tr("common.fetchModInfo")}</button>
   <span class="spacer"> </span>
   <Dropdown
-    label="视图"
+    label={tr("common.view")}
     inline
     bind:value={model.view}
     onchange={() => (model.page = 0)}
     options={[
-      { value: "identity", label: "按身份聚合" },
-      { value: "files", label: "全部文件" },
+      { value: "identity", label: tr("library.groupByID") },
+      { value: "files", label: tr("library.allFiles") },
     ]}
   />
 </div>
 <div class="filters">
   <label class="grow"
-    >搜索<input
-      aria-label="搜索模组"
-      placeholder="名称、模组 ID 或标签"
+    >{tr("common.search")}<input
+      aria-label={tr("common.searchMods")}
+      placeholder={tr("library.nameModIDOrTag")}
       bind:value={model.search}
       oninput={() => (model.page = 0)}
     />
   </label>
   <MinecraftVersionSelect
-    label="MC 版本"
-    placeholder="全部 MC 版本"
+    label={tr("common.mcVersion")}
+    placeholder={tr("library.allVersions")}
     compact
     bind:value={model.mcFilter}
     onchange={() => (model.page = 0)}
   />
   <Dropdown
-    label="加载器"
+    label={tr("common.loader")}
     bind:value={model.loaderFilter}
     onchange={() => (model.page = 0)}
     options={filterLoaders}
   />
   <Dropdown
-    label="状态"
+    label={tr("library.status")}
     bind:value={model.statusFilter}
     onchange={() => (model.page = 0)}
     options={[
-      { value: "", label: "全部" },
-      { value: "ok", label: "已识别" },
-      { value: "unknown", label: "身份未知" },
-      { value: "missing", label: "失效" },
+      { value: "", label: tr("common.all") },
+      { value: "ok", label: tr("library.identified") },
+      { value: "unknown", label: tr("library.unknownID") },
+      { value: "missing", label: tr("common.missing") },
     ]}
   />
-  <Dropdown label="排序" bind:value={model.sort} options={modSortOptions} />
+  <Dropdown label={tr("common.sortBy")} bind:value={model.sort} options={modSortOptions} />
 </div>
 {#if model.mcFilterError || (model.mcFilter && model.mcMatchedVersion !== model.mcFilter)}
   <div class="selection-bar">
     {#if model.mcFilterError}<span role="status"
-        >MC 筛选失败：{model.mcFilterError}</span
+        >{tr("library.mcFilterFailed", { reason: model.mcFilterError })}</span
       >
     {:else if model.mcFilter && model.mcMatchedVersion !== model.mcFilter}<span
-        role="status">正在按 MC 版本筛选…</span
+        role="status">{tr("library.filteringByMCVersion")}</span
       >{/if}
   </div>
 {/if}
 <div class="workspace" class:with-detail={model.detail !== null}>
-  <section class="file-panel" aria-label="库文件清单">
+  <section class="file-panel" aria-label={tr("library.libraryFiles")}>
     {#if !model.matching.length}
       <div class="empty">
-        <h2>没有匹配的模组</h2>
-        <p>可以调整筛选条件或导入本地 JAR。</p>
+        <h2>{tr("library.noMatchingMods")}</h2>
+        <p>{tr("library.tryDifferentFiltersOrImportA")}</p>
       </div>
     {/if}
     {#if model.view === "identity"}
@@ -133,7 +135,7 @@
             {#if selection.operation && !selection.operation.single}
               {@const files = model.identityFiles(key)}
               {@const checked = files.filter(f => selection.selected.has(f.id)).length}
-              <input type="checkbox" aria-label={`选择 ${key} 的全部文件`}
+              <input type="checkbox" aria-label={tr("library.selectAllFilesFor", { name: key })}
                 checked={checked === files.length} indeterminate={checked > 0 && checked < files.length}
                 onchange={() => selection.toggleGroup(files.map(f => f.id))} />
             {/if}
@@ -146,7 +148,7 @@
                   : [...model.expanded, key])}
             >
               <span>{model.expanded.includes(key) ? "−" : "+"} {key}</span>
-              <span>{model.identityFiles(key).length} 个文件</span>
+              <span>{tr("library.files", { count: model.identityFiles(key).length })}</span>
             </button>
           </div>
           {#if model.expanded.includes(key)}
@@ -162,36 +164,35 @@
     <div class="library-detail-space">
       <aside class="detail-panel" transition:reveal={{ x: 9, y: 0 }}>
         <button class="text-button" onclick={() => (model.detail = null)}
-          >关闭详情</button
+          >{tr("library.closeDetails")}</button
         >
         <h2>{label(model.detail)}</h2>
         <p class="mono">{model.detail.name}</p>
         <dl>
-          <dt>模组 ID</dt>
-          <dd>{ids(model.detail.mods).join(" / ") || "未知"}</dd>
-          <dt>版本</dt>
+          <dt>{tr("library.modID")}</dt>
+          <dd>{ids(model.detail.mods).join(" / ") || tr("common.unknown")}</dd>
+          <dt>{tr("library.version")}</dt>
           <dd>{versions(model.detail)}</dd>
-          <dt>MC 版本</dt>
+          <dt>{tr("common.mcVersion")}</dt>
           <dd>{mc(model.detail)}</dd>
-          <dt>加载器</dt>
+          <dt>{tr("common.loader")}</dt>
           <dd>{loaderText(model.detail)}</dd>
-          <dt>内容 SHA-256</dt>
+          <dt>{tr("library.sha256")}</dt>
           <dd class="mono">{model.detail.sha256}</dd>
         </dl>
-        <p>直接依赖：{dependencyNames(model.detail).join("、") || "无声明"}</p>
+        <p>{tr("library.directDependencies", { dependencies: format().list.format(dependencyNames(model.detail)) || tr("library.noneDeclared") })}</p>
         <p>
-          直接嵌套模组：{model.detail.mods
+          {tr("library.directlyBundledMods", { mods: format().list.format(model.detail.mods
             .filter((m) => m.nestedPath && !m.nestedPath.includes("!/"))
-            .map((m) => m.name)
-            .join("、") || "无声明"}
+            .map((m) => m.name)) || tr("library.noneDeclared") })}
         </p>
-        <p>{displayed(model.detail).description || "无描述"}</p>
+        <p>{displayed(model.detail).description || tr("library.noDescription")}</p>
         {#if model.detail.issues.length}
-          <p class="warning-text">{model.detail.issues.join(" · ")}</p>
+          <p class="warning-text">{model.detail.issues.map(line => uiText(line)).join(" · ")}</p>
         {/if}{#each ids(model.detail.mods) as id}
           <div class="tag-editor">
             <label
-              >{id} 的标签<input
+              >{tr("library.tagsFor", { name: id })}<input
                 value={(tags[id] || []).join(", ")}
                 oninput={(e) => (model.tagDraft[id] = e.currentTarget.value)}
               />
@@ -205,7 +206,7 @@
                   tags: (model.tagDraft[id] ?? (tags[id] || []).join(", ")).split(
                     /[,，]/,
                   ),
-                })}>保存标签</button
+                })}>{tr("library.saveTags")}</button
             >
           </div>
         {/each}
@@ -234,9 +235,9 @@
     <ModVersions file={f} />
 
     {#if f.missing}
-      <span class="badge warning-text">失效</span>
+      <span class="badge warning-text">{tr("common.missing")}</span>
     {:else if !ids(f.mods).length}
-      <span class="badge">信息未知</span>
+      <span class="badge">{tr("library.noInformation")}</span>
     {/if}
   </div>
 {/snippet}

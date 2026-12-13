@@ -4,19 +4,29 @@ pub fn parse(v: &Value) -> Result<PackDefinition> {
     if v.get("formatVersion").and_then(Value::as_u64) != Some(1)
         || v.get("game").and_then(Value::as_str) != Some("minecraft")
     {
-        return Err(error("unsupportedPack", "不支持的 Modrinth 整合包格式"));
+        return Err(error(
+            "unsupportedPack",
+            ui_text!("errors.unsupportedModrinthPackFormat"),
+        ));
     }
     let deps = v
         .get("dependencies")
         .and_then(Value::as_object)
-        .ok_or_else(|| error("invalidPack", "缺少环境依赖"))?;
+        .ok_or_else(|| {
+            error(
+                "invalidPack",
+                ui_text!("errors.missingEnvironmentDependencies"),
+            )
+        })?;
     let mut loader = None;
     let mut mc = None;
     for (key, value) in deps {
-        let version = value
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| error("invalidPack", "环境版本必须是非空字符串"))?;
+        let version = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            error(
+                "invalidPack",
+                ui_text!("errors.environmentVersionMustBeANonemptyString"),
+            )
+        })?;
         if key == "minecraft" {
             mc = Some(version);
             continue;
@@ -28,22 +38,25 @@ pub fn parse(v: &Value) -> Result<PackDefinition> {
             _ => {
                 return Err(error(
                     "unsupportedEnvironment",
-                    format!("不支持的必需环境：{key}"),
+                    format!(ui_text!("errors.unsupportedRequiredEnvironment"), key = key),
                 ));
             }
         };
         if loader.replace((kind, version)).is_some() {
-            return Err(error("unsupportedEnvironment", "包声明了多个互斥加载器"));
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.conflictingLoadersDeclared"),
+            ));
         }
     }
     let (loader, version) = loader.ok_or_else(|| {
         error(
             "unsupportedEnvironment",
-            "首版不支持未声明加载器的原版整合包",
+            ui_text!("errors.vanillaPacksWithoutALoaderAreUnsupported"),
         )
     })?;
     let environment = environment(
-        mc.ok_or_else(|| error("invalidPack", "缺少 Minecraft 版本"))?,
+        mc.ok_or_else(|| error("invalidPack", ui_text!("errors.missingMinecraftVersion")))?,
         loader,
         version,
     )?;
@@ -52,14 +65,20 @@ pub fn parse(v: &Value) -> Result<PackDefinition> {
     for (index, f) in array(v, "files")?.iter().enumerate() {
         let path = content_path(string(f, "path")?)?;
         if !seen.insert(path.to_lowercase()) {
-            return Err(error("packCollision", "下载清单包含重复路径"));
+            return Err(error(
+                "packCollision",
+                ui_text!("errors.duplicatePathInDownloadList"),
+            ));
         }
         let mut optional = false;
         let mut unsupported = false;
         if let Some(env) = f.get("env") {
-            let env = env
-                .as_object()
-                .ok_or_else(|| error("invalidPack", "文件环境标记格式无效"))?;
+            let env = env.as_object().ok_or_else(|| {
+                error(
+                    "invalidPack",
+                    ui_text!("errors.invalidFileEnvironmentFormat"),
+                )
+            })?;
             for side in ["client", "server"] {
                 match env.get(side).and_then(Value::as_str) {
                     Some("required") => {}
@@ -73,44 +92,58 @@ pub fn parse(v: &Value) -> Result<PackDefinition> {
                             unsupported = true
                         }
                     }
-                    _ => return Err(error("invalidPack", "文件环境标记无效")),
+                    _ => {
+                        return Err(error(
+                            "invalidPack",
+                            ui_text!("errors.invalidFileEnvironment"),
+                        ));
+                    }
                 }
             }
         }
         let hashes = f
             .get("hashes")
-            .ok_or_else(|| error("invalidPack", "文件缺少摘要"))?;
+            .ok_or_else(|| error("invalidPack", ui_text!("errors.missingFileDigest")))?;
         let sha1 = string(hashes, "sha1")?;
         let sha512 = string(hashes, "sha512")?;
         if !valid_hash(sha1, 40) || !valid_hash(sha512, 128) {
-            return Err(error("integrity", "文件摘要格式无效"));
+            return Err(error("integrity", ui_text!("errors.invalidDigestFormat")));
         }
         let size = f
             .get("fileSize")
             .and_then(Value::as_u64)
             .filter(|n| *n <= MAX_FILE)
-            .ok_or_else(|| error("packBudget", "文件大小无效或超出预算"))?;
+            .ok_or_else(|| error("packBudget", ui_text!("errors.invalidOrExcessiveFileSize")))?;
         let urls = array(f, "downloads")?
             .iter()
             .map(|u| {
                 u.as_str()
-                    .ok_or_else(|| error("invalidPack", "下载地址必须是字符串"))
+                    .ok_or_else(|| {
+                        error("invalidPack", ui_text!("errors.downloadURLMustBeAString"))
+                    })
                     .and_then(|u| {
-                        let url = reqwest::Url::parse(u)
-                            .map_err(|_| error("invalidPack", "下载地址无效"))?;
+                        let url = reqwest::Url::parse(u).map_err(|_| {
+                            error("invalidPack", ui_text!("errors.invalidDownloadURL"))
+                        })?;
                         if url.scheme() != "https"
                             || !url.username().is_empty()
                             || url.password().is_some()
                             || u.chars().any(char::is_whitespace)
                         {
-                            return Err(error("packUrl", "下载地址必须是不含凭据的 HTTPS URL"));
+                            return Err(error(
+                                "packUrl",
+                                ui_text!("errors.useHTTPSURLsWithoutCredentials"),
+                            ));
                         }
                         Ok(u.into())
                     })
             })
             .collect::<Result<Vec<String>>>()?;
         if urls.is_empty() || urls.len() > 16 {
-            return Err(error("invalidPack", "下载位置数量无效"));
+            return Err(error(
+                "invalidPack",
+                ui_text!("errors.invalidNumberOfDownloadLocations"),
+            ));
         }
         if unsupported {
             continue;
@@ -149,7 +182,12 @@ pub fn write(p: &PackDefinition) -> Result<Value> {
         LoaderKind::Fabric => "fabric-loader",
         LoaderKind::Forge => "forge",
         LoaderKind::NeoForge => "neoforge",
-        _ => return Err(error("unsupportedEnvironment", "不支持的加载器")),
+        _ => {
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unsupportedLoader"),
+            ));
+        }
     };
     let mut deps = json!({"minecraft":env.minecraft});
     deps[key] = json!(env.loader_version);
@@ -161,12 +199,20 @@ pub fn write(p: &PackDefinition) -> Result<Value> {
                 if !hashes.sha1.as_ref().is_some_and(|s| valid_hash(s, 40))
                     || !hashes.sha512.as_ref().is_some_and(|s| valid_hash(s, 128))
                 {
-                    return Err(error("integrity", "mrpack 引用必须包含完整摘要"));
+                    return Err(error(
+                        "integrity",
+                        ui_text!("errors.mrpackReferencesRequireCompleteHashes"),
+                    ));
                 }
-                files.push(json!({"path":f.path,"hashes":{"sha1":hashes.sha1,"sha512":hashes.sha512},"downloads":urls,"fileSize":f.size.ok_or_else(||error("invalidPack","引用缺少大小"))?,"env":{"client":if f.required{"required"}else{"optional"},"server":"unsupported"}}));
+                files.push(json!({"path":f.path,"hashes":{"sha1":hashes.sha1,"sha512":hashes.sha512},"downloads":urls,"fileSize":f.size.ok_or_else(||error("invalidPack",ui_text!("errors.missingReferenceSize")))?,"env":{"client":if f.required{"required"}else{"optional"},"server":"unsupported"}}));
             }
             PackFileSource::Embedded { .. } => {}
-            _ => return Err(error("packReference", "不能将私有平台引用直接写入 mrpack")),
+            _ => {
+                return Err(error(
+                    "packReference",
+                    ui_text!("errors.privatePlatformReferencesCannotBeEmbeddedIn"),
+                ));
+            }
         }
     }
     Ok(

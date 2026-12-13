@@ -104,7 +104,7 @@ impl ImportTarget {
         {
             return Err(error(
                 "invalidInstance",
-                "实例名称或目录 ID 无效。请选择与基础版本及加载器版本不同的目录 ID。",
+                ui_text!("errors.invalidInstanceNameOrFolderIDUse"),
             ));
         }
         let store = library.catalog_store();
@@ -113,7 +113,12 @@ impl ImportTarget {
             .game_roots
             .iter()
             .find(|r| r.id == root_id && r.isolated)
-            .ok_or_else(|| error("invalidRoot", "请选择已登记的版本隔离游戏根目录"))?;
+            .ok_or_else(|| {
+                error(
+                    "invalidRoot",
+                    ui_text!("errors.selectARegisteredIsolatedGameRoot"),
+                )
+            })?;
         let root = PathBuf::from(&root_record.directory);
         let root_guard = platform::directory_guard(&root)?;
         let versions = root.join("versions");
@@ -183,11 +188,19 @@ impl ImportTarget {
             .game_roots
             .iter()
             .find(|r| r.id == self.root_id && r.isolated)
-            .ok_or_else(|| error("stalePlan", "游戏根目录已解除管理或改变了隔离方式"))?;
+            .ok_or_else(|| {
+                error(
+                    "stalePlan",
+                    ui_text!("errors.gameRootUnregisteredOrIsolationChanged"),
+                )
+            })?;
         if platform::identity(&platform::directory_guard(Path::new(&root.directory))?)?
             != self.root_identity
         {
-            return Err(error("stalePlan", "游戏根目录身份已改变"));
+            return Err(error(
+                "stalePlan",
+                ui_text!("errors.gameRootIdentityChanged"),
+            ));
         }
         offer.install(&self.root, &replacement, &job.cancel)
     }
@@ -253,13 +266,21 @@ impl ImportTarget {
             .game_roots
             .iter()
             .find(|r| r.id == self.root_id && r.isolated)
-            .ok_or_else(|| error("stalePlan", "游戏根目录已解除管理或改变了隔离方式"))?;
+            .ok_or_else(|| {
+                error(
+                    "stalePlan",
+                    ui_text!("errors.gameRootUnregisteredOrIsolationChanged"),
+                )
+            })?;
         if platform::identity(&platform::directory_guard(Path::new(&root.directory))?)?
             != self.root_identity
             || platform::identity(&platform::directory_guard(&self.root.join("versions"))?)?
                 != self.versions_identity
         {
-            return Err(error("stalePlan", "游戏根目录身份已改变"));
+            return Err(error(
+                "stalePlan",
+                ui_text!("errors.gameRootIdentityChanged"),
+            ));
         }
         let destination = self.root.join("versions").join(&self.id);
         check_destination(&destination, &catalog.instances)?;
@@ -329,19 +350,28 @@ impl ImportTarget {
             let stamp = FileStamp::read(&file)?;
             let (hashes, size) = files::digest(&mut file, cancel, &mut |_, _| {})?;
             if size != stamp.bytes {
-                return Err(error("sourceChanged", "实例文件在发布前发生变化"));
+                return Err(error(
+                    "sourceChanged",
+                    ui_text!("errors.instanceFilesChangedBeforePublishing"),
+                ));
             }
             Ok((hashes, stamp))
         })?;
         if before.iter().map(|entry| entry.1.bytes).sum::<u64>() > MAX_EXPANDED {
-            return Err(error("packBudget", "目录大小超出预算"));
+            return Err(error(
+                "packBudget",
+                ui_text!("errors.folderExceedsSizeLimit"),
+            ));
         }
         shape.verify(cancel)?;
         for (path, (hashes, stamp)) in shape.files.iter().zip(&before) {
             files::cancelled(cancel)?;
             let path = files::child(&stage, path)?;
             if FileStamp::read(&files::open(&path)?)? != *stamp {
-                return Err(error("sourceChanged", "实例文件在发布前发生变化"));
+                return Err(error(
+                    "sourceChanged",
+                    ui_text!("errors.instanceFilesChangedBeforePublishing"),
+                ));
             }
             if stamp.changed.is_none() {
                 files::verify(&path, hashes, Some(stamp.bytes), cancel)?;
@@ -354,9 +384,12 @@ impl ImportTarget {
         let id = uuid::Uuid::new_v4().to_string();
         let revision = catalog.revision;
         let registered = (|| {
-            catalog.revision = revision
-                .checked_add(1)
-                .ok_or_else(|| error("catalogRevision", "目录修订已达上限"))?;
+            catalog.revision = revision.checked_add(1).ok_or_else(|| {
+                error(
+                    "catalogRevision",
+                    ui_text!("errors.folderRevisionLimitReached"),
+                )
+            })?;
             catalog.instances.push(ManagedInstance {
                 id: id.clone(),
                 name: self.name.clone(),
@@ -370,9 +403,9 @@ impl ImportTarget {
                     manual: !installed.complete,
                     evidence: vec![
                         if installed.complete {
-                            "整合包精确环境与安装产物"
+                            ui_text!("backend.exactModpackEnvironmentAndInstalledFiles")
                         } else {
-                            "按整合包声明登记，环境需自行补装"
+                            ui_text!("backend.registeredAsDeclaredCompleteSetupManually")
                         }
                         .into(),
                     ],
@@ -392,11 +425,17 @@ impl ImportTarget {
                 let not_cancelled = AtomicBool::new(false);
                 let guard = platform::directory_guard(&destination)?;
                 if platform::identity(&guard)? != stage_identity {
-                    return Err(error("sourceChanged", "已发布目录身份发生变化"));
+                    return Err(error(
+                        "sourceChanged",
+                        ui_text!("errors.publishedFolderIdentityChanged"),
+                    ));
                 }
                 let now = DirectorySnapshot::capture(&destination, &not_cancelled)?;
                 if shape.directories != now.directories || shape.files != now.files {
-                    return Err(error("sourceChanged", "已发布实例包含外部改动"));
+                    return Err(error(
+                        "sourceChanged",
+                        ui_text!("errors.publishedInstanceChangedExternally"),
+                    ));
                 }
                 for (path, (hashes, stamp)) in shape.files.iter().zip(&before) {
                     files::verify(
@@ -413,7 +452,11 @@ impl ImportTarget {
             if let Err(restore) = restore {
                 let mut e = error(
                     "rollbackIncomplete",
-                    format!("登记失败：{failure}。无法撤回实例：{restore}"),
+                    format!(
+                        ui_text!("errors.registrationFailedCouldNotRollBackInstance"),
+                        failure = failure,
+                        restore = restore
+                    ),
                 );
                 e.residuals = vec![
                     display(&destination),
@@ -444,10 +487,16 @@ impl ImportTarget {
             {
                 return Ok(profile.clone());
             }
-            return Err(error("integrity", "安装器产物不属于目标实例"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.installerOutputOutsideTargetInstance"),
+            ));
         }
         if installed.complete {
-            return Err(error("integrity", "完整环境缺少版本入口"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.completeEnvironmentMissingVersionEntry"),
+            ));
         }
         let parent = loader_profile_id(&self.spec)?;
         let loader_json = self
@@ -486,7 +535,7 @@ impl ImportTarget {
         let path = stage.path().to_owned();
         if let Err(failure) = stage.close().and_then(|()| fs::remove_file(&self.control)) {
             let paths = vec![display(&path), display(&self.control)];
-            let message = format!("暂存清理失败：{failure}");
+            let message = format!(ui_text!("errors.stagingCleanupFailed"), failure = failure);
             match &mut result {
                 Ok(outcome) => {
                     outcome.warnings.push(message);
@@ -494,6 +543,7 @@ impl ImportTarget {
                 }
                 Err(e) => {
                     e.message.push_str(&format!("。{message}"));
+                    e.ui = crate::domain::UiMessage::describe(&e.message);
                     e.residuals.extend(paths);
                 }
             }
@@ -509,7 +559,10 @@ fn write_generated(path: &Path, bytes: &[u8]) -> Result<()> {
         .open(path)
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
-                error("packReservedPath", "包内容占用了程序生成的文件")
+                error(
+                    "packReservedPath",
+                    ui_text!("errors.packContentConflictsWithAGeneratedFile"),
+                )
             } else {
                 e.into()
             }
@@ -524,7 +577,7 @@ fn check_destination(path: &Path, instances: &[ManagedInstance]) -> Result<()> {
         Ok(_) => {
             return Err(error(
                 "instanceExists",
-                "目标实例目录已存在，请选择其他目录 ID",
+                ui_text!("errors.instanceFolderExistsChooseAnotherFolderID"),
             ));
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -534,7 +587,10 @@ fn check_destination(path: &Path, instances: &[ManagedInstance]) -> Result<()> {
         .iter()
         .any(|i| i.directory.eq_ignore_ascii_case(&display(path)))
     {
-        return Err(error("instanceExists", "目标实例目录已登记"));
+        return Err(error(
+            "instanceExists",
+            ui_text!("errors.instanceFolderAlreadyRegistered"),
+        ));
     }
     Ok(())
 }
@@ -546,7 +602,10 @@ fn validate_shared(path: &str, mc: &str) -> Result<()> {
             || path == format!("versions/{mc}/{mc}.json")
             || path == format!("versions/{mc}/{mc}.jar"))
     {
-        return Err(error("packReservedPath", "非法共享环境产物"));
+        return Err(error(
+            "packReservedPath",
+            ui_text!("errors.invalidSharedOutput"),
+        ));
     }
     Ok(())
 }

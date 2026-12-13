@@ -235,7 +235,7 @@ impl OnlineService {
         if !settings.valid_order() {
             return Err(CommandError::new(
                 "validation",
-                "下载源排序必须包含各来源一次",
+                ui_text!("errors.includeEachDownloadSourceExactlyOnce"),
             ));
         }
         let mut current = self.download_sources.lock().map_err(message)?;
@@ -339,7 +339,7 @@ impl OnlineService {
         mut hashes: Vec<String>,
     ) -> OResult<BTreeMap<String, FileOnlineInfo>> {
         if hashes.len() > 500 || hashes.iter().any(|h| !valid_hash(h, 64)) {
-            return Err("联网信息请求无效".into());
+            return Err(ui_text!("errors.invalidOnlineInformationRequest").into());
         }
         hashes.sort();
         hashes.dedup();
@@ -406,19 +406,19 @@ impl OnlineService {
             || files.len() > 1000
             || files.iter().collect::<BTreeSet<_>>().len() != files.len()
         {
-            return Err("请选择 1～1000 个不重复文件".into());
+            return Err(ui_text!("errors.select1To1000DistinctFiles").into());
         }
         let mut selected = Vec::new();
         if let Some(id) = instance {
             let instance = find_instance(state, id).map_err(message)?;
             let index = FileIndex::open(self.paths.data_root())
-                .ok_or("模组索引不可用，请刷新实例后重试")?;
+                .ok_or(ui_text!("errors.modIndexUnavailableRefreshAndRetry"))?;
             for (path, enabled) in instance_paths(instance).map_err(message)?.files {
                 if files.contains(&display(&path)) {
                     let stamp = library_index::stamp(&path).map_err(message)?;
                     let (sha256, mods, issues) = index
                         .get(&path, &stamp)
-                        .ok_or("实例模组信息已变化，请刷新实例后重试")?;
+                        .ok_or(ui_text!("errors.instanceModsChangedRefreshAndRetry"))?;
                     selected.push(Source {
                         file: LibraryFile {
                             id: sha256.clone(),
@@ -453,7 +453,7 @@ impl OnlineService {
             }
         }
         if selected.len() != files.len() {
-            return Err("来源文件已变化，请刷新后重选".into());
+            return Err(ui_text!("errors.sourceFileChangedRefreshAndSelectAgain").into());
         }
         store.information_many(
             &selected
@@ -547,7 +547,7 @@ impl OnlineService {
             } else {
                 let (sha256, sha512) = hashes(path, cancel)?;
                 if sha256 != hash {
-                    return Err("来源内容已变化，请重新选择".into());
+                    return Err(ui_text!("errors.sourceContentsChangedSelectAgain").into());
                 }
                 store.put(&key, &sha512)?;
                 sha512
@@ -736,7 +736,10 @@ fn read_verified_download(
 ) -> OResult<(String, Vec<ModDeclaration>, Vec<String>)> {
     let mut input = scan::open_read(path).map_err(message)?;
     if input.metadata().map_err(message)?.len() > binary_files::MAX_JAR_BYTES {
-        return Err(CommandError::new("restricted", "下载文件超过读取预算"));
+        return Err(CommandError::new(
+            "restricted",
+            ui_text!("errors.downloadExceedsReadLimit"),
+        ));
     }
     let (hash, sha512, sha1) = hash_reader(&mut input, cancel)?;
     if !expected.valid()
@@ -745,7 +748,10 @@ fn read_verified_download(
             ChecksumAlgorithm::Sha1 => sha1,
         }) != expected.value
     {
-        return Err(CommandError::new("checksum", "下载校验失败，未修改目标"));
+        return Err(CommandError::new(
+            "checksum",
+            ui_text!("errors.verificationFailedTargetUnchanged"),
+        ));
     }
     input.rewind().map_err(message)?;
     let (mods, issues) = crate::adapters::mod_metadata::read_direct(input, &hash, cancel);
@@ -753,7 +759,7 @@ fn read_verified_download(
     if mods.is_empty() {
         return Err(CommandError::new(
             "invalidData",
-            "下载内容不是可识别的模组 JAR",
+            ui_text!("errors.unrecognizedModJAR"),
         ));
     }
     Ok((hash, mods, issues))

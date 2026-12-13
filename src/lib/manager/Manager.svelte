@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr } from "../i18n";
   import InstanceDetails from "./InstanceDetails.svelte";
   import ConfigEditor from "./ConfigEditor.svelte";
   import GroupDetails from "./GroupDetails.svelte";
@@ -310,20 +312,20 @@
       error = formatError(e);
     }
   }
-  const loaderNames: Record<string, string> = {
-    vanilla: "原版",
+  const loaderNames: Record<string, string> = $derived({
+    vanilla: tr("common.vanilla"),
     fabric: "Fabric",
     forge: "Forge",
     neoForge: "NeoForge",
-    unknown: "未知",
-  };
-  const titles = {
-    library: "模组库",
-    groups: "Mod 组",
-    instances: "游戏实例",
-    modpacks: "整合包",
-    settings: "设置",
-  };
+    unknown: tr("common.unknown"),
+  });
+  const titles = $derived({
+    library: tr("navigation.library"),
+    groups: tr("navigation.groups"),
+    instances: tr("navigation.instances"),
+    modpacks: tr("navigation.modpacks"),
+    settings: tr("navigation.settings"),
+  });
   const navigationPaths: Record<keyof typeof titles, string> = {
     library: "M3 4h4v12H3z M7 4h4v12H7z M12 5l3-1 4 11-3 1z",
     groups: "m10 3 7 4-7 4-7-4 7-4Z M3 10l7 4 7-4 M3 13l7 4 7-4",
@@ -428,7 +430,7 @@
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
     void listen("instance-delete-close-blocked", () =>
-      notify("正在删除实例，请等待操作完成。", "warning"),
+      notify(() => tr("operations.deletingTheInstancePleaseWait"), "warning"),
     )
       .then((stop) => {
         if (disposed) stop();
@@ -534,7 +536,7 @@
     }
     if (section === "modpacks" && !keepPackImport && packPage && !(await packPage.leave())) return;
     if (next === "modpacks" && exportGroup && keepPackImport && packPage) {
-      if (packSession.running) notify("整合包正在导入，结束后可导出。");
+      if (packSession.running) notify(() => tr("operations.waitForTheCurrentImportTo"));
       else {
         if (!(await packPage.leave())) return;
         await tick();
@@ -586,7 +588,8 @@
       const decision = await operations.prepare(intent);
       dialogOpen = false;
       if (decision === "unchanged") {
-        notify(["已一致", ...(operations.preview?.notices || [])].join("\n"), "info");
+        const notices = operations.preview?.notices ?? [];
+        notify(() => [tr("operations.alreadyUpToDate"), ...notices.map(n => uiText(n))].join("\n"), "info");
         operations.clear();
         await load();
         if (rootIntent(intent)) rootManagerOpen = true;
@@ -630,19 +633,19 @@
     const groupIds = new Set(data.groups.map((g) => g.id));
     const instanceIds = new Set(data.instances.map((i) => i.id));
     const { result, skipped, intent } = await operations.commit();
-    const feedback = [
-      result.message,
+    const feedback = () => [
+      uiText(result.message, result.ui),
       ...(result.residualDirectory
-        ? [`保留位置：${result.residualDirectory}`]
+        ? [tr("common.retainedAt", { path: result.residualDirectory })]
         : []),
-      ...notices,
-      ...skipped,
+      ...notices.map(line => uiText(line)),
+      ...skipped.map(line => uiText(line)),
     ].join("\n");
     if (groupSaveVisit === undefined || groupSaveVisit === groupDetailVisit) {
       if (result.success) {
         notify(feedback, result.residualDirectory || skipped.length ? "warning" : "success");
       } else {
-        failureMessage = feedback;
+        failureMessage = feedback();
         failureOpen = true;
       }
     }
@@ -683,7 +686,7 @@
       .map((v) => v.trim())
       .filter(Boolean);
     if (paths.length === 0) {
-      error = "请选择文件或输入路径";
+      error = tr("operations.chooseAFileOrEnterA");
       return;
     }
     await propose({
@@ -706,7 +709,7 @@
   }
   function openCopyGroup(group: ModGroup) {
     copyGroupId = group.id;
-    groupName = `${group.name} 副本`;
+    groupName = tr("operations.copyLabel", { name: group.name });
     groupEnvironment = {
       ...emptyInstance().environment,
       loader: group.loader,
@@ -745,7 +748,7 @@
   }
   function newGroup() {
     groupId = "";
-    groupEditor.draft = { ...emptyGroup(), name: "新 Mod 组" };
+    groupEditor.draft = { ...emptyGroup(), name: tr("common.newModGroup") };
     openPanel("group");
   }
   async function saveGroup() {
@@ -778,7 +781,7 @@
   function confirmMembers() {
     if (pickerMode === "append") {
       if (!memberIds.length) {
-        memberError = "请至少选择一个模组文件";
+        memberError = tr("operations.selectAtLeastOneModFile");
         return;
       }
       memberPicker = false;
@@ -809,7 +812,7 @@
     for (const id of chosen) {
       for (const modId of ids(libraryFile(id)?.mods || [])) {
         if (seen.has(modId)) {
-          memberError = `模组 ${modId} 选中了多个版本，请只保留一个；也可勾选替换组内旧版本。`;
+          memberError = tr("operations.multipleVersionsOfSelectedKeepOne", { id: modId });
           return;
         }
         seen.set(modId, id);
@@ -1001,7 +1004,7 @@
       {
         form.directory = path;
         form.modsDirectory = path + "\\mods";
-        if (!form.name) form.name = path.split(/[\\/]/).at(-1) || "游戏实例";
+        if (!form.name) form.name = path.split(/[\\/]/).at(-1) || tr("navigation.instances");
         form.environment = await manager.detect(path);
       }
     });
@@ -1019,7 +1022,7 @@
 <div class="manager-shell">
   <TitleBar />
   <aside class="navigation">
-    <nav aria-label="主要导航">
+    <nav aria-label={tr("operations.mainNavigation")}>
       {#each Object.keys(titles) as entry (entry)}
         {@const key = entry as keyof typeof titles}
         {@const count =
@@ -1057,7 +1060,7 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"
               ><path d={refreshPath} /></svg
             >
-            {busy ? "处理中…" : "刷新"}
+            {busy ? tr("operations.working") : tr("common.refresh")}
           </button>
         {/if}
       </header>
@@ -1080,19 +1083,19 @@
       {:else if section === "groups"}
         <div class="toolbar">
           <button class="primary" disabled={busy} onclick={newGroup}
-            >新建 Mod 组</button
+            >{tr("operations.newGroup")}</button
           >
           <Dropdown
-            label="排序"
+            label={tr("common.sortBy")}
             inline
             bind:value={libraryBrowser.sort}
             options={[
-              { value: "name", label: "名称" },
-              { value: "version", label: "文件数量" },
+              { value: "name", label: tr("common.name") },
+              { value: "version", label: tr("operations.fileCount") },
             ]}
           />
         </div>
-        <section class="file-panel entity-list" aria-label="Mod 组列表">
+        <section class="file-panel entity-list" aria-label={tr("operations.modGroups")}>
           {#each data.groups
             .slice()
             .sort((a, b) => libraryBrowser.sort === "version" ? a.entries.length - b.entries.length : compareNames(a.name, b.name)) as g (g.id)}
@@ -1104,10 +1107,10 @@
               >
                 <span class="entity-heading"
                   ><strong>{g.name}</strong><span
-                    >{g.loader === "unknown"
-                      ? "加载器未声明"
-                      : loaderNames[g.loader]} · MC {g.minecraftVersion ||
-                      "未声明"} · {g.entries.length} 个模组</span
+                    >{tr("operations.mcMods", { loader: g.loader === "unknown"
+                      ? tr("operations.noLoaderSpecified")
+                      : loaderNames[g.loader], version: g.minecraftVersion ||
+                      tr("common.notSpecified"), count: g.entries.length })}</span
                   ></span
                 >
                 {#if g.note}<span
@@ -1118,26 +1121,26 @@
               <div class="entity-actions">
                 <ActionIcon
                   action="edit"
-                  label={`修改 ${g.name} 的模组`}
+                  label={tr("operations.editModsIn", { name: g.name })}
                   disabled={busy}
                   onclick={() => quickEditGroup(g.id)}
                 />
                 <ActionIcon
                   action="copy"
-                  label={`复制 ${g.name}`}
+                  label={tr("operations.copy", { name: g.name })}
                   disabled={busy}
                   onclick={() => openCopyGroup(g)}
                 />
                 <ActionIcon
                   action="delete"
-                  label={`删除 ${g.name}`}
+                  label={tr("operations.delete", { name: g.name })}
                   disabled={busy}
                   onclick={() => propose({ kind: "deleteGroup", id: g.id })}
                 />
               </div>
             </div>
           {/each}{#if !data.groups.length}<p class="empty">
-              尚无 Mod 组，创建一个组合开始整理。
+              {tr("operations.createAGroupToStartOrganizing")}
             </p>{/if}
         </section>
       {:else if section === "instances"}
@@ -1145,23 +1148,23 @@
           <button
             class="primary"
             disabled={busy}
-            onclick={() => editInstance(true)}>添加实例</button
+            onclick={() => editInstance(true)}>{tr("operations.addInstance")}</button
           >
           <button disabled={busy} onclick={() => (rootManagerOpen = true)}
-            >添加游戏目录</button
+            >{tr("operations.addGameFolder")}</button
           >
           <span class="spacer"></span>
           <Dropdown
-            label="视图"
+            label={tr("common.view")}
             inline
             bind:value={instanceView}
             options={[
-              { value: "roots", label: "按游戏目录聚合" },
-              { value: "all", label: "全部实例" },
+              { value: "roots", label: tr("operations.byGameFolder") },
+              { value: "all", label: tr("operations.allInstances") },
             ]}
           />
         </div>
-        <section class="file-panel entity-list" aria-label="游戏实例列表">
+        <section class="file-panel entity-list" aria-label={tr("operations.gameInstances")}>
           {#if instanceView === "roots"}
             {#each gameRoots as root (root.id)}
               <button
@@ -1178,9 +1181,9 @@
                   ><strong class="mono" use:tooltip={root.directory}
                     >{root.directory}</strong
                   ><small
-                    >{root.instanceIds.length} 个实例 · {root.isolated
-                      ? "版本隔离"
-                      : "共用 mods"}</small
+                    >{tr("operations.instances", { count: root.instanceIds.length, mode: root.isolated
+                      ? tr("operations.isolated")
+                      : tr("operations.sharedMods") })}</small
                   ></span
                 >
               </button>
@@ -1190,14 +1193,14 @@
                     i,
                   )}{/each}
                   {#if !root.instanceIds.length}<p class="empty">
-                    此目录暂无已登记实例，可在游戏目录管理中重新扫描。
+                    {tr("operations.noRegisteredInstancesHereRescanIn")}
                   </p>{/if}
                 </div>
               {/if}
             {/each}
             {#if sortedInstances.some((i) => !groupedIds.has(i.id))}
               {#if gameRoots.length}<h2 class="ungrouped-heading">
-                  单独添加的实例
+                  {tr("operations.individualInstances")}
                 </h2>{/if}
               {#each sortedInstances.filter((i) => !groupedIds.has(i.id)) as i}{@render instanceRow(
                   i,
@@ -1207,7 +1210,7 @@
             {#each sortedInstances as i}{@render instanceRow(i)}{/each}
           {/if}
           {#if !data.instances.length && !gameRoots.length}<p class="empty">
-              尚未接入实例。可单独添加实例，或添加游戏根目录发现版本。
+              {tr("operations.addAnInstanceOrScanA")}
             </p>{/if}
         </section>
       {:else if section === "settings"}
@@ -1234,7 +1237,7 @@
     {#if panel === "group"}
       <section
         class="detail-view"
-        aria-label="Mod 组详细编辑"
+        aria-label={tr("operations.modGroupDetails")}
         transition:panelTransition
       >
         {#if selection.operation}
@@ -1242,9 +1245,9 @@
         {/if}
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
-            {draft.id ? draft.name : "新建 Mod 组"}
+            {draft.id ? draft.name : tr("operations.newGroup")}
           </h2>
-          <ActionIcon action="close" label="退出详细编辑" onclick={closePanel} />
+          <ActionIcon action="close" label={tr("operations.closeDetails")} onclick={closePanel} />
         </header>
         <div class="detail-content">
           {@render notices()}
@@ -1276,7 +1279,7 @@
     {:else if panel === "instance"}
       <section
         class="detail-view"
-        aria-label="游戏实例详细编辑"
+        aria-label={tr("operations.instanceDetails")}
         inert={!!editing}
         class:behind-editor={!!editing}
         transition:panelTransition
@@ -1289,13 +1292,13 @@
         {/if}
         <header class="detail-heading">
           <h2 tabindex="-1" use:focusPanel>
-            {form.id ? form.name : "添加游戏实例"}
+            {form.id ? form.name : tr("operations.addGameInstance")}
           </h2>
           {#if form.id}
-            <ActionIcon action="refresh" label="刷新模组" disabled={busy || filesLoading}
+            <ActionIcon action="refresh" label={tr("operations.refreshMods")} disabled={busy || filesLoading}
               onclick={() => loadInstance(instanceId, true)} />
           {/if}
-          <ActionIcon action="close" label="退出详细编辑" onclick={closePanel} />
+          <ActionIcon action="close" label={tr("operations.closeDetails")} onclick={closePanel} />
         </header>
         <div class="detail-content">
           {@render notices()}
@@ -1332,7 +1335,7 @@
               fileAction: instanceAction,
               createGroup: paths => {
                 pendingPaths = paths;
-                groupName = currentInstance?.name || "实例组";
+                groupName = currentInstance?.name || tr("operations.instanceGroup");
                 groupEnvironment = clone(currentInstance!.environment);
                 openDialog("instanceGroup");
               },
@@ -1356,7 +1359,7 @@
       </section>
     {/if}
     {#if editing}
-      <section class="detail-view config-workspace" aria-label="模组配置编辑器" transition:panelTransition>
+      <section class="detail-view config-workspace" aria-label={tr("operations.modConfigurationEditor")} transition:panelTransition>
         {#key editing}
           <ConfigEditor bind:this={editor} instance={editing.instance} file={editing.file} initialMod={editing.modId} onclose={closeConfig}/>
         {/key}
@@ -1369,19 +1372,19 @@
     <button
       class="background-pack motion-appear"
       type="button"
-      aria-label="返回整合包导入"
+      aria-label={tr("operations.returnToImport")}
       disabled={busy || migrationBlocked}
       onclick={() => navigate("modpacks")}
     >
-      <strong>{packSession.plan?.metadata.name || "整合包导入"}</strong>
+      <strong>{packSession.plan?.metadata.name || tr("common.modpackImport")}</strong>
       <span class="background-pack-phase">
-        {view?.question ? "等待处理" : view?.phase || "准备导入"}
-        {#if view?.totalFiles}<span>{view.completedFiles} / {view.totalFiles} 个文件</span>{/if}
+        {view?.question ? tr("operations.waitingForInput") : uiText(view?.phase ?? "", view?.ui) || tr("operations.preparingImport")}
+        {#if view?.totalFiles}<span>{tr("operations.files", { done: view.completedFiles, total: view.totalFiles })}</span>{/if}
       </span>
       {#if totalBytes}
-        <progress aria-label={view?.download ? "总下载进度" : "当前步骤进度"} max={totalBytes} value={view?.download?.doneBytes ?? view?.doneBytes ?? 0}></progress>
+        <progress aria-label={view?.download ? tr("common.totalDownloadProgress") : tr("common.currentStep")} max={totalBytes} value={view?.download?.doneBytes ?? view?.doneBytes ?? 0}></progress>
       {:else if packSession.running && !view?.question && view?.state !== "cancelling"}
-        <progress aria-label="导入正在进行"></progress>
+        <progress aria-label={tr("operations.importInProgress")}></progress>
       {/if}
     </button>
   {/if}
@@ -1391,12 +1394,12 @@
   {#if error}
     <div class="banner error motion-appear" role="alert">
       {error}
-      <button onclick={() => (error = "")} aria-label="关闭错误">×</button>
+      <button onclick={() => (error = "")} aria-label={tr("operations.dismissError")}>×</button>
     </div>
   {/if}
   {#if residuals.length}
     <div class="banner warning">
-      有尚未清理的执行材料，请先核对异常操作。位置见设置；不要把它们当作普通缓存删除。
+      {tr("operations.filesFromAPreviousOperationRemain")}
     </div>
   {/if}
 {/snippet}
@@ -1406,12 +1409,12 @@
     <footer class="pagination">
       <button
         disabled={libraryBrowser.page === 0}
-        onclick={() => libraryBrowser.page--}>上一页</button
+        onclick={() => libraryBrowser.page--}>{tr("common.previous")}</button
       >
       <span>{libraryBrowser.page + 1} / {pageCount}</span>
       <button
         disabled={libraryBrowser.page + 1 >= pageCount}
-        onclick={() => libraryBrowser.page++}>下一页</button
+        onclick={() => libraryBrowser.page++}>{tr("common.next")}</button
       >
     </footer>
   {/if}
@@ -1421,77 +1424,77 @@
   windowTitlebar={modalWindowTitlebar}
   bind:open={operations.open}
   title={deletingGroup
-    ? "删除 Mod 组"
+    ? tr("operations.deleteGroup")
     : importingPreview
-      ? "导入冲突"
+      ? tr("operations.importConflicts")
       : appendFlow
-        ? "追加检查结果"
-        : "操作预览"}
+        ? tr("operations.reviewAdditions")
+        : tr("operations.operationPreview")}
   {busy}
 >
   {#if preview && deletingGroup}
-    <p>删除「{deletingGroup.name}」会永久移除该 Mod 组及其配置，无法撤销。</p>
-    <p>模组库中的文件和已应用此组的游戏实例保持原状。</p>
+    <p>{tr("operations.deletingPermanentlyRemovesThisGroupAnd", { name: deletingGroup.name })}</p>
+    <p>{tr("operations.libraryFilesAndInstancesUsingThis")}</p>
     <div class="dialog-actions">
       <!-- svelte-ignore a11y_autofocus (删除确认默认聚焦取消。) -->
       <button
         class="primary"
         autofocus
         disabled={busy}
-        onclick={() => (operations.open = false)}>取消</button
+        onclick={() => (operations.open = false)}>{tr("common.cancel")}</button
       >
-      <button class="danger" disabled={busy} onclick={execute}>删除组</button>
+      <button class="danger" disabled={busy} onclick={execute}>{tr("common.deleteGroup")}</button>
     </div>
   {:else if preview}
     {#if importingPreview}<p>
-        部分文件无法直接导入，请查看以下冲突。继续时会跳过已注明的冲突文件。
+        {tr("operations.someFilesCannotBeImportedReview")}
       </p>{:else}
-      <p>以下是本次操作的全部影响。成功后不提供撤销或历史恢复。</p>
+      <p>{tr("operations.reviewAllChangesBelowSuccessfulChanges")}</p>
       <ul class="change-list">
         {#each preview.changes as change}
-          <li>{change}</li>
+          <li>{uiText(change, preview.messages?.[change])}</li>
         {/each}
       </ul>
     {/if}
     {#if preview.excluded?.length}
-      <section class="excluded-instances" aria-label="已排除的实例">
-        <strong>以下实例未添加</strong>
+      <section class="excluded-instances" aria-label={tr("operations.excludedInstances")}>
+        <strong>{tr("operations.instancesNotAdded")}</strong>
         <ul>
-          {#each preview.excluded as item}<li>{item}</li>{/each}
+          {#each preview.excluded as item}<li>{uiText(item, preview.messages?.[item])}</li>{/each}
         </ul>
       </section>
     {/if}
     {#each importingPreview ? preview.skippedItems.map((item) => item.message) : preview.notices as notice}
-      <p class="notice">{notice}</p>
+      <p class="notice">{uiText(notice, preview.messages?.[notice])}</p>
     {/each}{#if preview.blockers.length}
       <div class="banner error">
-        <strong>必须先处理，不能强制继续</strong>
+        <strong>{tr("operations.resolveTheseIssuesBeforeContinuing")}</strong>
         <ul>
           {#each preview.blockers as blocker}
-            <li>{blocker}</li>
+            <li>{uiText(blocker, preview.messages?.[blocker])}</li>
           {/each}
         </ul>
       </div>
     {/if}{#if preview.compatibility.length}
       <div class="banner warning">
-        <strong>声明兼容性问题</strong>
+        <strong>{tr("operations.declaredCompatibilityIssues")}</strong>
         <ul>
           {#each preview.compatibility as item}
-            <li>{item}</li>
+            <li>{uiText(item, preview.messages?.[item])}</li>
           {/each}
         </ul>
         {#if !appendFlow}<label class="check"
             ><input
               type="checkbox"
               bind:checked={operations.force}
-            />我已了解兼容性问题，明确强制继续</label
+            />{tr("operations.iUnderstandTheCompatibilityIssuesAnd")}</label
           >{/if}
       </div>
     {/if}
-    <p class="muted">声明检查无法保证排除所有运行冲突。</p>
+    <p class="muted">{tr("operations.declaredCompatibilityDoesNotRuleOut")}</p>
     <div class="dialog-actions">
       <button disabled={busy} onclick={() => (operations.open = false)}
-        >取消</button
+        >{tr("common.cancel")}</button
       >
       <button
         class="primary"
@@ -1501,7 +1504,7 @@
         onclick={() => {
           if (appendFlow) force = true;
           void execute();
-        }}>{busy ? "正在执行…" : appendFlow ? "继续追加" : "确认执行"}</button
+        }}>{busy ? tr("operations.applying") : appendFlow ? tr("operations.continueAdding") : tr("operations.applyChanges")}</button
       >
     </div>
   {/if}
@@ -1511,32 +1514,32 @@
   windowTitlebar={modalWindowTitlebar}
   bind:open={dialogOpen}
   title={dialog === "applyGroup"
-    ? "应用组"
+    ? tr("common.applyGroup")
     : dialog === "appendGroup"
-      ? "选择追加的 Mod 组"
+      ? tr("operations.chooseAGroupToAdd")
       : dialog === "copyInstance"
-        ? "复制到实例"
+        ? tr("common.copyToInstance")
         : dialog === "instance"
-          ? "实例信息"
+          ? tr("operations.instanceDetailsLabel")
           : dialog === "repair"
-            ? "修复库引用"
+            ? tr("operations.repairLibraryReferences")
             : dialog === "addGroup"
-              ? "加入 Mod 组"
+              ? tr("operations.addToGroup")
               : dialog === "copyGroup"
-                ? "复制组"
+                ? tr("common.copyGroup")
                 : dialog === "instanceGroup"
-                  ? "从实例创建组"
+                  ? tr("operations.createGroupFromInstance")
                   : dialog === "replace"
-                    ? "替换库内文件"
-                    : "导入模组"}
+                    ? tr("common.replaceFile")
+                    : tr("common.importMods")}
   {busy}
 >
   {#if dialog === "repair"}
     <Dropdown
-      label="替代库文件"
+      label={tr("operations.replacementFile")}
       bind:value={repairNew}
       searchable
-      placeholder="选择有效文件"
+      placeholder={tr("operations.chooseAValidFile")}
       options={data.files
         .filter((f) => !f.missing)
         .map((file) => ({
@@ -1549,9 +1552,9 @@
       <input
         type="checkbox"
         bind:checked={repairAll}
-      />修复引用同一文件的全部相关组</label
+      />{tr("operations.repairAllGroupsReferencingThisFile")}</label
     >
-    <p>保留原启用状态；仍需满足同组同 ID 只能一个文件。</p>
+    <p>{tr("operations.keepTheEnabledStateEachGroup")}</p>
     <button
       disabled={busy || !repairNew}
       onclick={() =>
@@ -1560,59 +1563,58 @@
           oldId: repairOld,
           newId: repairNew,
           groupId: repairAll ? null : groupId,
-        })}>预览修复</button
+        })}>{tr("operations.previewRepair")}</button
     >
   {:else if dialog === "applyGroup"}
     <Dropdown
-      label="目标实例"
+      label={tr("common.targetInstance")}
       bind:value={groupTarget}
       options={instanceOptions}
       searchable
-      placeholder="选择目标实例"
-      searchPlaceholder="搜索实例名称或目录…"
+      placeholder={tr("common.chooseAnInstance")}
+      searchPlaceholder={tr("common.searchByNameOrFolder")}
     />
     <fieldset class="operation-options">
-      <legend>操作模式</legend>
+      <legend>{tr("operations.mode")}</legend>
       <label class="operation-option"
         ><input type="radio" name="group-apply-mode" bind:group={groupApplyMode} value="append" />
         <span
-          ><strong>追加</strong><small
-            >将组内模组加入目标实例，保留其他模组。</small
+          ><strong>{tr("operations.add")}</strong><small
+            >{tr("operations.addThisGroupToTheTarget")}</small
           ></span
         >
       </label>
       <label class="operation-option"
         ><input type="radio" name="group-apply-mode" bind:group={groupApplyMode} value="switch" />
         <span
-          ><strong>完整切换</strong><small
-            >将受管理模组调整为组内组合及启用状态。</small
+          ><strong>{tr("operations.switch")}</strong><small
+            >{tr("operations.matchTheManagedModsAndTheir")}</small
           ></span
         >
       </label>
     </fieldset>
-    <small>应用使用已保存的 Mod 组。</small>
+    <small>{tr("operations.thisUsesTheSavedVersionOf")}</small>
     <div class="dialog-actions">
-      <button disabled={busy} onclick={() => (dialogOpen = false)}>取消</button>
+      <button disabled={busy} onclick={() => (dialogOpen = false)}>{tr("common.cancel")}</button>
       <button
         class="primary"
         disabled={busy || !groupTarget}
-        onclick={applyGroup}>下一步</button
+        onclick={applyGroup}>{tr("operations.next")}</button
       >
     </div>
   {:else if dialog === "appendGroup"}
     <p>
-      选择追加到「{currentInstance?.name}」的 Mod
-      组，使用该组已保存的组合与启用状态。
+      {tr("operations.chooseAGroupToAddTo", { name: currentInstance?.name })}
     </p>
     <Dropdown
-      label="Mod 组"
+      label={tr("navigation.groups")}
       bind:value={appendGroupId}
       searchable
-      placeholder="选择 Mod 组"
+      placeholder={tr("operations.chooseAModGroup")}
       options={data.groups.map((g) => ({
         value: g.id,
         label: g.name,
-        description: `${loaderNames[g.loader]} · MC ${g.minecraftVersion || "未声明"} · ${g.entries.length} 个模组`,
+        description: tr("operations.mcMods", { loader: loaderNames[g.loader], version: g.minecraftVersion || tr("common.notSpecified"), count: g.entries.length }),
       }))}
     />
     <button
@@ -1624,18 +1626,18 @@
           groupId: appendGroupId,
           fileIds: [],
           mode: "append",
-        })}>下一步</button
+        })}>{tr("operations.next")}</button
     >
   {:else if dialog === "copyInstance"}
     <p>
-      将选中的 {pendingPaths.length} 个模组复制到目标实例，保留当前实例文件。
+      {tr("operations.copyModsToTheTargetInstance", { count: pendingPaths.length })}
     </p>
     <Dropdown
-      label="目标实例"
+      label={tr("common.targetInstance")}
       bind:value={targetInstance}
       searchable
-      placeholder="选择目标实例"
-      searchPlaceholder="搜索实例名称或目录…"
+      placeholder={tr("common.chooseAnInstance")}
+      searchPlaceholder={tr("common.searchByNameOrFolder")}
       options={instanceOptions.filter((option) => option.value !== instanceId)}
     />
     <button
@@ -1646,13 +1648,13 @@
           sourceId: instanceId,
           targetId: targetInstance,
           paths: pendingPaths,
-        })}>下一步</button
+        })}>{tr("operations.next")}</button
     >
   {:else if dialog === "copyGroup" || dialog === "instanceGroup"}
-    <label>新组名称<input bind:value={groupName} /> </label>
+    <label>{tr("operations.newGroupName")}<input bind:value={groupName} /> </label>
     <div class="form-grid">
       <Dropdown
-        label="加载器"
+        label={tr("common.loader")}
         bind:value={groupEnvironment.loader}
         options={groupLoaders}
       /><MinecraftVersionSelect
@@ -1666,20 +1668,20 @@
         !groupEnvironment.minecraftVersion?.trim()}
       onclick={() =>
         dialog === "copyGroup" ? createCopiedGroup() : instanceAction("group", pendingPaths)}
-      >创建组</button
+      >{tr("operations.createGroup")}</button
     >
   {:else}
     <p>
       {dialog === "replace"
-        ? "显式替换会影响引用该库文件的组，实例副本不更新。请选择一个 JAR。"
-        : "文件先复制入库；相同内容复用，同版本不同内容跳过并汇总。"}
+        ? tr("operations.replacingAFileChangesAllGroups")
+        : tr("operations.filesAreCopiedToTheLibrary")}
     </p>
     <label
-      >文件路径（每行一个）<textarea rows="6" bind:value={inputPaths}
+      >{tr("operations.filePathsOnePerLine")}<textarea rows="6" bind:value={inputPaths}
       ></textarea>
     </label>
     <div class="dialog-actions">
-      <button disabled={busy} onclick={pickFiles}>选择文件</button>
+      <button disabled={busy} onclick={pickFiles}>{tr("operations.chooseFiles")}</button>
       <button
         class="primary"
         disabled={busy || !inputPaths.trim()}
@@ -1691,7 +1693,7 @@
                 path: inputPaths.trim(),
               })
             : importFiles()}
-        >{dialog === "replace" ? "预览影响" : "确认导入"}</button
+        >{dialog === "replace" ? tr("operations.previewChanges") : tr("common.import")}</button
       >
     </div>
   {/if}
@@ -1699,18 +1701,18 @@
 
 <Modal
   bind:open={instanceDeletionOpen}
-  title="删除实例"
+  title={tr("common.deleteInstance")}
   {busy}
   windowTitlebar={modalWindowTitlebar}
 >
   {#if deletingInstance}
     <p>
-      彻底删除「{deletingInstance.name}」会永久删除以下目录及其中的文件，无法撤销。
+      {tr("operations.deletingPermanentlyRemovesTheFoldersAnd", { name: deletingInstance.name })}
     </p>
     <p class="mono">{deletingInstance.directory}</p>
-    <p>选择“解除管理”可保留游戏文件。彻底删除只处理所列目录。</p>
+    <p>{tr("operations.stopManagingToKeepTheGame")}</p>
     {#if instanceDeletionError}<p class="banner error" role="alert">
-        {instanceDeletionError}
+        {uiText(instanceDeletionError)}
       </p>{/if}
     <div class="dialog-actions">
       <!-- svelte-ignore a11y_autofocus (删除确认默认聚焦安全选项。) -->
@@ -1718,15 +1720,15 @@
         class="primary"
         autofocus
         disabled={busy}
-        onclick={() => (instanceDeletionOpen = false)}>取消</button
+        onclick={() => (instanceDeletionOpen = false)}>{tr("common.cancel")}</button
       >
       <button disabled={busy} onclick={() => removeInstance(false)}
-        >解除管理</button
+        >{tr("operations.stopManaging")}</button
       >
       <button
         class="danger"
         disabled={busy}
-        onclick={() => removeInstance(true)}>彻底删除</button
+        onclick={() => removeInstance(true)}>{tr("operations.deletePermanently")}</button
       >
     </div>
   {/if}
@@ -1736,20 +1738,20 @@
   windowTitlebar={modalWindowTitlebar}
   bind:open={memberPicker}
   title={pickerMode === "group"
-    ? `修改「${draft.name}」包含的模组`
-    : "从模组库追加"}
+    ? tr("operations.editModsInLabel", { name: draft.name })
+    : tr("common.addFromLibrary")}
   {busy}
 >
   <p>
     {pickerMode === "group"
-      ? "勾选具体版本或取消勾选；更新草稿后点击“保存组”生效。"
-      : "选择需要追加到当前实例的具体文件。"}
+      ? tr("operations.selectTheVersionsToIncludeUpdate")
+      : tr("operations.chooseTheFilesToAddTo")}
   </p>
   <label
-    >搜索库内模组<input
+    >{tr("operations.searchLibrary")}<input
       bind:value={memberSearch}
       oninput={() => (memberPage = 0)}
-      placeholder="名称、模组 ID 或文件名"
+      placeholder={tr("operations.nameModIDOrFileName")}
     /></label
   >
   {#if memberError}<p class="banner error" role="alert">{memberError}</p>{/if}
@@ -1765,15 +1767,15 @@
         /></label
       >
     {/each}{#if !memberMatches.length}<p class="empty">
-        没有匹配的库文件。
+        {tr("operations.noMatchingLibraryFiles")}
       </p>{/if}
   </div>
   <div class="pagination">
-    <span>已选 {memberIds.length} 个文件</span>
+    <span>{tr("selection.selectedCount", { count: memberIds.length })}</span>
     <SelectionMenu page={memberFiles.map(f => f.id)} ids={memberIds}
       onchange={ids => { memberIds = ids; memberError = ""; }} />
     <span class="spacer"></span>
-    <button disabled={!memberPage} onclick={() => memberPage--}>上一页</button
+    <button disabled={!memberPage} onclick={() => memberPage--}>{tr("common.previous")}</button
     ><span
       >{memberPage + 1} / {Math.max(
         1,
@@ -1781,7 +1783,7 @@
       )}</span
     ><button
       disabled={(memberPage + 1) * 50 >= memberMatches.length}
-      onclick={() => memberPage++}>下一页</button
+      onclick={() => memberPage++}>{tr("common.next")}</button
     >
   </div>
   {#if pickerMode === "group"}
@@ -1789,14 +1791,14 @@
       ><input
         type="checkbox"
         bind:checked={replaceGroupConflicts}
-      />以新选版本替换组内相同 ID 的旧版本</label
+      />{tr("operations.replaceOldVersionsWithNewSelections")}</label
     >
   {/if}
   <div class="dialog-actions">
-    <button onclick={() => (memberPicker = false)}>取消</button><button
+    <button onclick={() => (memberPicker = false)}>{tr("common.cancel")}</button><button
       class="primary"
       onclick={confirmMembers}
-      >{pickerMode === "group" ? "更新组内选择" : "下一步"}</button
+      >{pickerMode === "group" ? tr("operations.updateSelection") : tr("operations.next")}</button
     >
   </div>
 </Modal>
@@ -1804,31 +1806,31 @@
 <Modal
   windowTitlebar={modalWindowTitlebar}
   bind:open={statePicker}
-  title={`修改「${currentInstance?.name || ""}」的模组启用状态`}
+  title={tr("operations.manageModsIn", { name: currentInstance?.name || "" })}
   {busy}
 >
   <p>
-    勾选表示启用，取消勾选表示禁用，不删除文件。所有状态变化将在同一次操作中提交。
+    {tr("operations.checkToEnableOrUncheckTo")}
   </p>
   <label
-    >搜索模组<input
+    >{tr("common.searchMods")}<input
       bind:value={stateSearch}
       oninput={() => (statePage = 0)}
-      placeholder="名称、模组 ID 或文件名"
+      placeholder={tr("operations.nameModIDOrFileName")}
     /></label
   >
   <div class="selection-bar">
-    <button disabled={busy} onclick={() => setFilteredStates(true)}>启用筛选结果</button><button
+    <button disabled={busy} onclick={() => setFilteredStates(true)}>{tr("operations.enableFiltered")}</button><button
       disabled={busy}
-      onclick={() => setFilteredStates(false)}>禁用筛选结果</button
-    ><span>已修改 {stateChanges.length} 项</span>
+      onclick={() => setFilteredStates(false)}>{tr("operations.disableFiltered")}</button
+    ><span>{tr("operations.changes", { count: stateChanges.length })}</span>
   </div>
   <div class="member-files instance-state-files">
     {#each stateMatches.slice(statePage * 50, statePage * 50 + 50) as f}<label
         class="file-row check"
         ><input
           type="checkbox"
-          aria-label={`启用 ${label(f)}`}
+          aria-label={tr("operations.enable", { name: label(f) })}
           checked={desiredStates[f.path]}
           disabled={busy}
           onchange={(e) => {
@@ -1836,14 +1838,14 @@
             desiredStates[f.path] = e.currentTarget.checked;
           }}
         /><ModFileInfo file={f} tags={data.tags} /><ModVersions file={f} /><span
-          class="badge">{desiredStates[f.path] ? "启用" : "禁用"}</span
+          class="badge">{desiredStates[f.path] ? tr("common.enabled") : tr("common.disabled")}</span
         ></label
       >{/each}{#if !stateMatches.length}<p class="empty">
-        没有匹配的实例模组。
+        {tr("operations.noMatchingInstanceMods")}
       </p>{/if}
   </div>
   <div class="pagination">
-    <button disabled={!statePage} onclick={() => statePage--}>上一页</button
+    <button disabled={!statePage} onclick={() => statePage--}>{tr("common.previous")}</button
     ><span
       >{statePage + 1} / {Math.max(
         1,
@@ -1851,7 +1853,7 @@
       )}</span
     ><button
       disabled={(statePage + 1) * 50 >= stateMatches.length}
-      onclick={() => statePage++}>下一页</button
+      onclick={() => statePage++}>{tr("common.next")}</button
     >
   </div>
   {#if stateSaveIssue}
@@ -1861,22 +1863,22 @@
       class:error={!stateSaveIssue.canOverride}
       role="alert"
     >
-      {stateSaveIssue.messages.join("\n")}
+      {stateSaveIssue.messages.map(line => uiText(line)).join("\n")}
     </div>
     {#if stateSaveIssue.canOverride}
       <label class="check">
         <input type="checkbox" disabled={busy} bind:checked={acceptStateWarnings} />
-        忽略以上兼容性警告
+        {tr("operations.ignoreTheseCompatibilityWarnings")}
       </label>
     {/if}
   {/if}
   <div class="dialog-actions">
-    <button disabled={busy} onclick={() => (statePicker = false)}>取消</button><button
+    <button disabled={busy} onclick={() => (statePicker = false)}>{tr("common.cancel")}</button><button
       class="primary"
       disabled={busy ||
         !stateChanges.length ||
         (stateSaveIssue?.canOverride && !acceptStateWarnings)}
-      onclick={saveInstanceStates}>保存</button
+      onclick={saveInstanceStates}>{tr("common.save")}</button
     >
   </div>
 </Modal>
@@ -1893,12 +1895,12 @@
           class={`mod-tag tag-${i.environment.loader}`}
           >{loaderNames[i.environment.loader]}</span
         ><span
-          >MC {i.environment.minecraftVersion || "未知"} · {counts[i.id] ===
+          >MC {i.environment.minecraftVersion || tr("common.unknown")} · {counts[i.id] ===
           undefined
-            ? "正在统计…"
+            ? tr("operations.counting")
             : counts[i.id] === null
-              ? "数量不可用"
-              : `${counts[i.id]} 个模组`}</span
+              ? tr("operations.countUnavailable")
+              : tr("operations.mods", { count: counts[i.id] })}</span
         ></span
       >
       <span class="entity-description mono" use:tooltip={i.directory}
@@ -1908,13 +1910,13 @@
     <div class="entity-actions">
       <ActionIcon
         action="folder"
-        label={`打开 ${i.name} 的游戏文件夹`}
+        label={tr("operations.openGameFolderFor", { name: i.name })}
         disabled={busy}
         onclick={() => perform(() => manager.open(i.id, false))}
       />
       <ActionIcon
         action="delete"
-        label={`删除实例 ${i.name}`}
+        label={tr("operations.deleteInstance", { name: i.name })}
         disabled={busy}
         onclick={() => openInstanceDeletion(i)}
       />
@@ -1924,58 +1926,57 @@
 
 <Modal
   bind:open={rootManagerOpen}
-  title="游戏目录管理"
+  title={tr("operations.manageGameFolders")}
   {busy}
   windowTitlebar={modalWindowTitlebar}
 >
   <p>
-    添加 Minecraft 根目录（例如 .minecraft），扫描其 versions
-    下的版本。仅在添加确认或主动重新扫描时读取，不持续监听。
+    {tr("operations.addAMinecraftRootFolderE")}
   </p>
-  <section class="root-management-list" aria-label="已登记游戏目录">
+  <section class="root-management-list" aria-label={tr("operations.registeredFolders")}>
     {#each gameRoots as root}
       <article class="root-management-row">
         <div class="grow">
           <strong class="mono">{root.directory}</strong><small
-            >{root.instanceIds.length} 个实例 · {root.isolated
-              ? "版本隔离"
-              : "共用根目录 mods"}</small
+            >{tr("operations.instances", { count: root.instanceIds.length, mode: root.isolated
+              ? tr("operations.isolated")
+              : tr("operations.sharedRootMods") })}</small
           >
         </div>
         <button
           disabled={busy}
           onclick={() => manageRoot({ kind: "scanGameRoot", id: root.id })}
-          >重新扫描</button
+          >{tr("operations.rescan")}</button
         >
         <button
           class="danger"
           disabled={busy}
           onclick={() => manageRoot({ kind: "removeGameRoot", id: root.id })}
-          >移除目录</button
+          >{tr("operations.removeFolder")}</button
         >
       </article>
     {/each}
-    {#if !gameRoots.length}<p class="empty">尚未添加游戏目录。</p>{/if}
+    {#if !gameRoots.length}<p class="empty">{tr("operations.noGameFoldersAdded")}</p>{/if}
   </section>
   <label
-    >游戏根目录<input
+    >{tr("operations.gameRootFolder")}<input
       bind:value={rootPath}
-      placeholder="选择 .minecraft 所在的游戏根目录"
+      placeholder={tr("operations.chooseTheGameRootMinecraft")}
     /></label
   >
   <div>
-    <button disabled={busy} onclick={pickGameRoot}>选择游戏目录</button>
+    <button disabled={busy} onclick={pickGameRoot}>{tr("common.chooseGameFolder")}</button>
   </div>
   <Dropdown
-    label="新发现实例的模组目录"
+    label={tr("operations.modFolderForNewInstances")}
     bind:value={rootIsolated}
     options={[
-      { value: true, label: "版本隔离：versions/版本名/mods" },
-      { value: false, label: "共用根目录 mods" },
+      { value: true, label: tr("operations.isolatedVersionsVersionNameMods") },
+      { value: false, label: tr("operations.sharedRootMods") },
     ]}
   />
   <small
-    >已有单独登记的实例自动归组，保留已登记信息。移除游戏目录会同时解除其下实例的管理，但不会删除游戏文件。</small
+    >{tr("operations.existingInstancesAreGroupedAutomaticallyAnd")}</small
   >
   <div class="dialog-actions">
     <button
@@ -1986,7 +1987,7 @@
           kind: "addGameRoot",
           path: rootPath.trim(),
           isolated: rootIsolated,
-        })}>扫描并预览</button
+        })}>{tr("operations.scanAndPreview")}</button
     >
   </div>
 </Modal>
@@ -2001,9 +2002,9 @@
 <Modal
   windowTitlebar={modalWindowTitlebar}
   bind:open={failureOpen}
-  title="操作失败"
+  title={tr("common.operationFailed")}
   ><p class="banner error" role="alert">{failureMessage}</p>
-  <button onclick={() => (failureOpen = false)}>知道了</button></Modal
+  <button onclick={() => (failureOpen = false)}>{tr("common.ok")}</button></Modal
 >
 
 <Toasts />

@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { format as localeFormat, tr } from "../i18n";
   import Dropdown from "../components/Dropdown.svelte";
-  const rootOptions: { value: MigrationRoot; label: string }[] = [
-    { value: "instance", label: "实例目录" },
-    { value: "gameRoot", label: "所属游戏根目录" },
-  ];
+  const rootOptions: { value: MigrationRoot; label: string }[] = $derived([
+    { value: "instance", label: tr("migration.instanceFolder") },
+    { value: "gameRoot", label: tr("migration.gameRootFolder") },
+  ]);
   import type { ChangeScope } from "../generated/Commands";
   import Modal from "../components/Modal.svelte";
   import InfoHint from "../components/InfoHint.svelte";
@@ -38,17 +40,17 @@
 
 <Modal
   bind:open={session.open}
-  title="迁移设置与数据"
+  title={tr("common.migrateSettingsAndData")}
   busy={session.working || session.running}
   windowTitlebar={windowBar}
 >
   <div class="migration-body">
     {#if session.error}<p class="banner error" role="alert">
-        {session.error}
+        {uiText(session.error)}
       </p>{/if}
     {#if session.confirming && session.preview}
-      <h3>以下目标已有内容</h3>
-      <p>继续后将完整替换列出的项目，目标中的旧文件不会合并保留。</p>
+      <h3>{tr("migration.theseTargetsAlreadyContainFiles")}</h3>
+      <p>{tr("migration.continuingReplacesTheListedItemsCompletely")}</p>
       <div class="migration-conflicts">
         {#each session.preview.conflicts as path}<p class="mono">
             {path}
@@ -58,9 +60,9 @@
         <button
           onclick={() => {
             session.confirming = false;
-          }}>取消操作</button
+          }}>{tr("common.cancelOperation")}</button
         ><button class="primary" onclick={() => session.execute(true)}
-          >继续并替换</button
+          >{tr("migration.replaceAndContinue")}</button
         >
       </div>
     {:else}
@@ -69,9 +71,9 @@
         class="migration-fields"
       >
         <div class="migration-location">
-          <strong>来源：{source.name}</strong>
+          <strong>{tr("common.source", { name: source.name })}</strong>
           {#if session.rootFor(source.id)}<Dropdown
-              label="来源数据位置"
+              label={tr("migration.sourceDataFolder")}
               bind:value={session.sourceRoot}
               options={rootOptions}
               onchange={() => void session.discover()}
@@ -81,7 +83,7 @@
           >
         </div>
         <Dropdown
-          label="目标实例"
+          label={tr("common.targetInstance")}
           bind:value={session.targetId}
           options={catalog.instances
             .filter((i) => i.id !== source.id)
@@ -97,20 +99,20 @@
                   : undefined,
             }))}
           searchable
-          placeholder="选择目标实例"
-          searchPlaceholder="搜索实例名称或目录…"
+          placeholder={tr("common.chooseAnInstance")}
+          searchPlaceholder={tr("common.searchByNameOrFolder")}
           onchange={() => {
             session.targetRoot = session.defaultRoot(session.targetId);
             session.changed();
           }}
         />
         {#if session.rootFor(session.targetId)}<Dropdown
-            label="目标数据位置"
+            label={tr("migration.targetDataFolder")}
             bind:value={session.targetRoot}
             options={rootOptions}
             onchange={session.changed}
           />{/if}
-        <small class="mono">{session.targetPath || "没有其他已登记实例"}</small>
+        <small class="mono">{session.targetPath || tr("migration.noOtherRegisteredInstances")}</small>
         <div class="migration-mode">
           <label class="check"
             ><input
@@ -120,7 +122,7 @@
               onchange={() => {
                 session.outcome = null;
               }}
-            />复制文件</label
+            />{tr("common.copyFiles")}</label
           ><label class="check"
             ><input
               type="radio"
@@ -129,10 +131,10 @@
               onchange={() => {
                 session.outcome = null;
               }}
-            />移动文件</label
+            />{tr("common.moveFiles")}</label
           ><InfoHint
-            label="迁移方式"
-            text="仅搬运文件，不转换格式或检查版本兼容性。请先关闭来源与目标游戏；移动成功后删除已迁移的源内容。共用游戏目录的实例会一起受到影响。"
+            label={tr("migration.transferMode")}
+            text={tr("migration.closeBothGamesFirstFilesKeep")}
           />
         </div>
         <div class="migration-categories">
@@ -155,8 +157,8 @@
                   ></summary
                 >
                 <input
-                  aria-label={`搜索${category.name}`}
-                  placeholder="搜索名称"
+                  aria-label={tr("common.searchLabel", { category: category.name })}
+                  placeholder={tr("migration.searchByName")}
                   bind:value={session.query[category.id]}
                 />
                 <div class="migration-actions">
@@ -169,7 +171,7 @@
                           ...matches.filter((i) => !i.error).map((i) => i.id),
                         ]),
                       ]);
-                    }}>全选筛选结果</button
+                    }}>{tr("migration.selectFiltered")}</button
                   ><button
                     type="button"
                     onclick={() => {
@@ -177,7 +179,7 @@
                       session.setSelection(
                         session.selected.filter((id) => !categoryIds.has(id)),
                       );
-                    }}>清空选择</button
+                    }}>{tr("selection.clear")}</button
                   >
                 </div>
                 <div class="migration-options">
@@ -189,10 +191,10 @@
                         onchange={(e) =>
                           session.choose(item.id, e.currentTarget.checked)}
                       /><span
-                        >{item.name}{#if item.error}<small>{item.error}</small
+                        >{item.name}{#if item.error}<small>{uiText(item.error)}</small
                           >{/if}</span
                       ></label
-                    >{:else}<p class="muted">没有可选内容</p>{/each}
+                    >{:else}<p class="muted">{tr("migration.noItemsAvailable")}</p>{/each}
                 </div>
               </details>
             {:else}
@@ -205,33 +207,33 @@
                       onchange={(e) =>
                         session.choose(item.id, e.currentTarget.checked)}
                     />{category.name}</label
-                  >{:else}<span class="muted">{category.name} · 未发现文件</span
+                  >{:else}<span class="muted">{tr("migration.noFilesFound", { name: category.name })}</span
                   >{/each}
                 {#if category.id === "dh"}<InfoHint
-                    label="地平线数据"
-                    text="迁移全部默认目录内的区块数据及数据库日志。已选存档内的数据不重复搬运；目标没有同名存档时跳过对应单人数据，并保留源文件。"
+                    label={tr("migration.distantHorizonsData")}
+                    text={tr("migration.transferChunkDataAndDatabaseLogs")}
                   />{:else if category.id === "xaero"}<InfoHint
-                    label="Xaero数据"
-                    text="迁移新旧默认目录的地图、路标与名称等关联信息，不迁移config目录的模组配置，不进行新旧格式转换。"
+                    label={tr("migration.xaeroData")}
+                    text={tr("migration.transferMapsWaypointsNamesAndRelated")}
                   />{/if}
               </div>
             {/if}
           {/each}
         </div>
-        <button type="button" onclick={session.discover}>重新发现内容</button>
+        <button type="button" onclick={session.discover}>{tr("migration.rescan")}</button>
       </fieldset>
       {#each session.discovery?.notices || [] as notice}<p class="muted">
-          {notice}
+          {uiText(notice)}
         </p>{/each}
       {#each session.outcome?.skipped || session.estimate.skipped as skipped}<p
           class="migration-notice"
         >
-          {skipped}
+          {uiText(skipped)}
         </p>{/each}
       {#each session.outcome?.residuals || [] as residual}<p
           class="banner error mono"
         >
-          恢复或清理材料：{residual}
+          {tr("migration.recoveryOrCleanupFiles", { path: residual })}
         </p>{/each}
       <div class="migration-footer">
         {#if session.working || session.running}<div
@@ -239,26 +241,25 @@
             role="status"
           >
             <span
-              >{session.progress?.phase || "正在检查…"}{#if session.cancelling}
-                · 正在取消{/if}</span
+              >{uiText(session.progress?.phase ?? "", session.progress?.ui) || tr("migration.checking")}{#if session.cancelling}
+                {tr("migration.cancelling")}{/if}</span
             >{#if session.running && Number(session.progress?.totalBytes) > 0}<progress
                 max="100"
                 value={session.percent}
               ></progress><small
-                >{session.percent.toFixed(1)}% · {session.progress?.completed ||
-                  0}/{session.progress?.total || 0} 项</small
+                >{tr("migration.items", { percent: localeFormat().percent.format(session.percent / 100), done: session.progress?.completed ||
+                  0, total: session.progress?.total || 0 })}</small
               >{:else}<progress></progress>{/if}
           </div>
           <button disabled={session.cancelling} onclick={session.cancel}
-            >取消迁移</button
+            >{tr("migration.cancelTransfer")}</button
           >
         {:else}<span class="muted"
-            >已选 {session.selected.length} 项 · {session.size(
+            >{tr("migration.itemsSelectedFiles", { count: session.selected.length, size: session.size(
               session.estimate.bytes,
-            )} / {session.estimate.files}
-            个文件</span
+            ), files: session.estimate.files })}</span
           ><button onclick={() => (session.open = false)}
-            >{session.outcome?.success ? "关闭" : "取消"}</button
+            >{session.outcome?.success ? tr("common.close") : tr("common.cancel")}</button
           ><button
             class="primary"
             disabled={!session.discovery ||
@@ -266,7 +267,7 @@
               !session.selected.length ||
               session.outcome?.success}
             onclick={session.prepare}
-            >{session.error ? "重新检查并迁移" : "开始迁移"}</button
+            >{session.error ? tr("migration.recheckAndTransfer") : tr("migration.startTransfer")}</button
           >{/if}
       </div>
     {/if}

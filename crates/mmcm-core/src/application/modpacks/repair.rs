@@ -117,7 +117,7 @@ impl RepairOffer {
         if bytes != self.original_bytes || !files::matches(&observed, &self.original) {
             return Err(error(
                 "sourceChanged",
-                "共享文件在等待确认期间已改变，请重试以重新检查",
+                ui_text!("errors.sharedFileChangedWhileAwaitingConfirmationRetry"),
             ));
         }
         let backup_name = format!(".mmcm-pack-repair/{}/{}", uuid::Uuid::new_v4(), self.path);
@@ -140,7 +140,11 @@ impl RepairOffer {
             if let Err(restore) = platform::install_new(&original, &backup) {
                 let mut e = error(
                     "repairRollbackIncomplete",
-                    format!("写入修复文件失败。{failure}。恢复原件失败。{restore}"),
+                    format!(
+                        ui_text!("errors.repairWriteFailedRestoreFailed"),
+                        failure = failure,
+                        restore = restore
+                    ),
                 );
                 e.residuals.push(backup.display().to_string());
                 return Err(e);

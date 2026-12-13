@@ -144,21 +144,27 @@ fn asset_index_objects(path: &Path) -> Result<BTreeMap<String, (String, u64)>> {
             .get(field)
             .is_some_and(|value| value.as_bool() != Some(false))
         {
-            return Err(error("unsupportedEnvironment", "暂不支持旧式资源映射描述"));
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.legacyMappedAssetsUnsupported"),
+            ));
         }
     }
     let objects = index["objects"]
         .as_object()
-        .ok_or_else(|| error("invalidMetadata", "资源索引缺少 objects"))?;
+        .ok_or_else(|| error("invalidMetadata", ui_text!("errors.assetIndexLacksObjects")))?;
     if objects.len() > MAX_ENTRIES {
-        return Err(error("packBudget", "资源索引条目超出预算"));
+        return Err(error("packBudget", ui_text!("errors.tooManyAssetEntries")));
     }
     objects
         .iter()
         .map(|(name, entry)| {
             let hash = text(entry, "hash")?;
             if !modpack::valid_hash(hash, 40) {
-                return Err(error("invalidMetadata", "资源对象 SHA-1 无效"));
+                return Err(error(
+                    "invalidMetadata",
+                    ui_text!("errors.invalidAssetSHA1"),
+                ));
             }
             Ok((name.clone(), (hash.to_ascii_lowercase(), size(entry)?)))
         })
@@ -182,7 +188,12 @@ pub(super) fn loader_profile_id(spec: &EnvironmentSpec) -> Result<String> {
         LoaderKind::Fabric => format!("fabric-loader-{}-{}", spec.loader_version, spec.minecraft),
         LoaderKind::Forge => format!("{}-forge-{}", spec.minecraft, spec.loader_version),
         LoaderKind::NeoForge => format!("neoforge-{}", spec.loader_version),
-        _ => return Err(error("unsupportedEnvironment", "不支持的整合包加载器")),
+        _ => {
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unsupportedModpackLoader"),
+            ));
+        }
     };
     component(&id)?;
     Ok(id)
@@ -200,16 +211,19 @@ impl EnvironmentInstaller {
             DownloadKind::Environment,
             cancel,
         )?;
-        let versions = manifest["versions"]
-            .as_array()
-            .ok_or_else(|| error("invalidMetadata", "官方版本列表格式无效"))?;
+        let versions = manifest["versions"].as_array().ok_or_else(|| {
+            error(
+                "invalidMetadata",
+                ui_text!("errors.invalidOfficialVersionList"),
+            )
+        })?;
         let entry = versions
             .iter()
             .find(|v| v["id"].as_str() == Some(&spec.minecraft))
             .ok_or_else(|| {
                 error(
                     "unsupportedEnvironment",
-                    "官方列表未提供整合包指定的精确 MC 版本",
+                    ui_text!("errors.exactMinecraftVersionNotInOfficialList"),
                 )
             })?;
         let bytes = self.http.bytes(
@@ -221,10 +235,17 @@ impl EnvironmentInstaller {
         let expected = sha1(entry)?;
         let (actual, _) = files::digest(&mut bytes.as_slice(), cancel, &mut |_, _| {})?;
         if !files::matches(&actual, &expected) {
-            return Err(error("integrity", "MC 版本描述摘要不匹配"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.minecraftVersionMetadataDigestMismatch"),
+            ));
         }
-        let minecraft: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| error("invalidMetadata", "MC 版本描述不是 JSON"))?;
+        let minecraft: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            error(
+                "invalidMetadata",
+                ui_text!("errors.minecraftVersionMetadataIsNotJSON"),
+            )
+        })?;
         let java_major = validate_base(&minecraft, &spec.minecraft)?;
         let mut resources = libraries(&minecraft, &self.windows_version)?;
         resources.push(resource(
@@ -418,7 +439,10 @@ impl EnvironmentInstaller {
                         },
                     ) && previous.bytes != Some(bytes)
                     {
-                        return Err(error("invalidMetadata", "同一资源摘要声明了不同大小"));
+                        return Err(error(
+                            "invalidMetadata",
+                            ui_text!("errors.conflictingSizesForTheSameAssetDigest"),
+                        ));
                     }
                 }
                 let assets: Vec<_> = assets.into_values().collect();
@@ -449,8 +473,8 @@ impl EnvironmentInstaller {
         let mut warnings = Vec::new();
         if !base_complete {
             warnings.push(format!(
-                "未自动安装 Minecraft {} 的完整本体环境，请自行补装。",
-                spec.minecraft
+                ui_text!("errors.installMissingMinecraftComponentsManually"),
+                version = spec.minecraft
             ));
         }
         let needs_installer = matches!(spec.loader, LoaderKind::Forge | LoaderKind::NeoForge);
@@ -471,7 +495,12 @@ impl EnvironmentInstaller {
                     shared_root,
                     &work,
                 )?,
-                _ => return Err(error("unsupportedEnvironment", "不支持的加载器")),
+                _ => {
+                    return Err(error(
+                        "unsupportedEnvironment",
+                        ui_text!("errors.unsupportedLoader"),
+                    ));
+                }
             };
             installer_sha256 = installer_hash;
             validate_loader_profile(&loader_profile, spec)?;
@@ -511,7 +540,10 @@ impl EnvironmentInstaller {
                 if let Some(old) = acquired.insert(item.path.clone(), item.clone())
                     && !files::matches(&item.hashes, &old.hashes)
                 {
-                    return Err(error("environmentConflict", "加载器与游戏库声明互相冲突"));
+                    return Err(error(
+                        "environmentConflict",
+                        ui_text!("errors.loaderAndGameLibraryDeclarationsConflict"),
+                    ));
                 }
             }
             // 只复核已准备的基础描述，不为关闭的操作生成新的本体入口。
@@ -532,8 +564,9 @@ impl EnvironmentInstaller {
             base_complete &= loader_complete;
         } else {
             warnings.push(format!(
-                "未安装 {:?} {} 加载器，请自行补装；已关闭自动安装或所需本体/Java 不可用。",
-                spec.loader, spec.loader_version
+                ui_text!("errors.installManuallyAutomaticSetupIsOffOr"),
+                loader = format!("{:?}", spec.loader),
+                version = spec.loader_version
             ));
         }
         let mut shared = Vec::new();
@@ -593,7 +626,7 @@ impl EnvironmentInstaller {
             .take(MAX_MANIFEST + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_MANIFEST {
-            return Err(error("packBudget", "本体描述超出预算"));
+            return Err(error("packBudget", ui_text!("errors.gameMetadataTooLarge")));
         }
         let minecraft: Value = serde_json::from_slice(&bytes)?;
         let java_major = validate_base(&minecraft, &spec.minecraft)?;
@@ -691,7 +724,10 @@ impl EnvironmentInstaller {
         let cancel = work.cancel;
         files::cancelled(cancel)?;
         if !has_hash(&item.hashes) {
-            return Err(error("integrity", "环境文件缺少受支持的校验摘要"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.environmentFileLacksSupportedDigest"),
+            ));
         }
         let _guards = files::mkdir_parents(game, &item.path)?;
         let destination = files::child(game, &item.path)?;
@@ -782,10 +818,10 @@ impl EnvironmentInstaller {
             cancel,
         )?;
         let text = std::str::from_utf8(&bytes)
-            .map_err(|_| error("integrity", "Maven 校验文件不是文本"))?;
+            .map_err(|_| error("integrity", ui_text!("errors.mavenChecksumIsNotText")))?;
         let hash = text.split_whitespace().next().unwrap_or("");
         if !modpack::valid_hash(hash, 40) {
-            return Err(error("integrity", "Maven 文件缺少有效 SHA-1"));
+            return Err(error("integrity", ui_text!("errors.missingValidMavenSHA1")));
         }
         Ok(PackHashes {
             sha1: Some(hash.into()),
@@ -815,7 +851,12 @@ impl EnvironmentInstaller {
                 "https://maven.neoforged.net/releases/net/neoforged/neoforge/{0}/neoforge-{0}-installer.jar",
                 spec.loader_version
             ),
-            _ => return Err(error("unsupportedEnvironment", "没有对应官方安装器")),
+            _ => {
+                return Err(error(
+                    "unsupportedEnvironment",
+                    ui_text!("errors.noMatchingOfficialInstaller"),
+                ));
+            }
         };
         let expected = match self.maven_checksum(&url, cancel) {
             Err(issue)
@@ -832,8 +873,12 @@ impl EnvironmentInstaller {
                     .json(mirror.as_str(), DownloadKind::BmclApi, cancel)
                     .map_err(|mut e| {
                         if e.code != "cancelled" {
-                            e.message =
-                                format!("{}。BMCLAPI 模块描述：{}", issue.message, e.message);
+                            e.message = format!(
+                                ui_text!("errors.bmclapiModuleMetadata"),
+                                reason = issue.message,
+                                details = e.message
+                            );
+                            e.ui = crate::domain::UiMessage::describe(&e.message);
                         }
                         e
                     })?;
@@ -844,7 +889,7 @@ impl EnvironmentInstaller {
         let installer = stage.join("loader-installer.jar");
         if installer.exists() {
             files::verify(&installer, &expected, None, cancel)?;
-            work.reused("加载器安装器");
+            work.reused(ui_text!("errors.loaderInstaller"));
         } else {
             let spec = DownloadSpec {
                 url: &url,
@@ -853,19 +898,25 @@ impl EnvironmentInstaller {
                 size: None,
             };
             match work.hooks {
-                Some(hooks) => {
-                    self.http
-                        .download_for_import(spec, "加载器安装器", &installer, hooks.job)?
-                }
+                Some(hooks) => self.http.download_for_import(
+                    spec,
+                    ui_text!("errors.loaderInstaller"),
+                    &installer,
+                    hooks.job,
+                )?,
                 None => self.http.download(spec, &installer, cancel, &mut |n, t| {
-                    work.report("加载器安装器", n, t)
+                    work.report(ui_text!("errors.loaderInstaller"), n, t)
                 })?,
             }
         }
         let _installer_guard = files::open(&installer)?;
         let (digest, _) = files::hashes(&installer, cancel)?;
-        let mut zip = zip::ZipArchive::new(files::open(&installer)?)
-            .map_err(|_| error("integrity", "官方安装器不是有效归档"))?;
+        let mut zip = zip::ZipArchive::new(files::open(&installer)?).map_err(|_| {
+            error(
+                "integrity",
+                ui_text!("errors.invalidOfficialInstallerArchive"),
+            )
+        })?;
         let install = zip_json(&mut zip, "install_profile.json")?;
         validate_installer(&install, spec)?;
         let profile_path = text(&install, "json")?.trim_start_matches('/');
@@ -889,7 +940,10 @@ impl EnvironmentInstaller {
                 {
                     return Err(error(
                         "environmentConflict",
-                        format!("安装器运行库声明不一致：{}", item.path),
+                        format!(
+                            ui_text!("errors.installerLibraryMismatch"),
+                            name = item.path
+                        ),
                     ));
                 }
             }
@@ -911,7 +965,7 @@ impl EnvironmentInstaller {
             "--installClient".into(),
             game.display().to_string(),
         ];
-        work.report("运行官方客户端安装器", 0, 0);
+        work.report(ui_text!("progress.runningOfficialClientInstaller"), 0, 0);
         process::run(
             ProcessRequest {
                 executable: java,
@@ -926,7 +980,10 @@ impl EnvironmentInstaller {
         let profile = read_json(&game.join(format!("versions/{id}/{id}.json")))?;
         verify_generated_outputs(&install, game, cancel)?;
         if profile != expected_profile {
-            return Err(error("integrity", "安装器产出的版本描述与归档声明不一致"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.installedVersionDiffersFromInstallerMetadata"),
+            ));
         }
         Ok((profile, digest.sha256))
     }
@@ -949,7 +1006,7 @@ fn installer_module_hash(module: &Value, version: &str) -> Result<PackHashes> {
     }
     Err(error(
         "integrity",
-        "镜像模块描述缺少指定版本安装器的校验信息",
+        ui_text!("errors.mirrorMetadataLacksChecksumForThisInstaller"),
     ))
 }
 
@@ -959,7 +1016,10 @@ pub fn prepare_launcher_profile(game: &Path, cancel: &AtomicBool) -> Result<()> 
     if path.try_exists()? {
         let value = read_json(&path)?;
         if !value["profiles"].is_object() {
-            return Err(error("integrity", "暂存启动器配置格式无效"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.invalidStagedLauncherSettings"),
+            ));
         }
         return Ok(());
     }
@@ -981,13 +1041,18 @@ pub fn validate_base(v: &Value, id: &str) -> Result<u32> {
     {
         return Err(error(
             "unsupportedEnvironment",
-            "尚未支持该 MC 环境描述代际",
+            ui_text!("errors.unsupportedMinecraftMetadataGeneration"),
         ));
     }
     let major = v["javaVersion"]["majorVersion"]
         .as_u64()
         .filter(|n| matches!(n, 17 | 21 | 25))
-        .ok_or_else(|| error("unsupportedEnvironment", "该环境要求尚未支持的 Java 主版本"))?;
+        .ok_or_else(|| {
+            error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unsupportedJavaMajorVersion"),
+            )
+        })?;
     Ok(major as u32)
 }
 
@@ -1000,7 +1065,7 @@ pub fn validate_installer(v: &Value, spec: &EnvironmentSpec) -> Result<()> {
     {
         return Err(error(
             "unsupportedEnvironment",
-            "尚未支持该加载器安装描述代际",
+            ui_text!("errors.unsupportedLoaderInstallerGeneration"),
         ));
     }
     component(text(v, "version")?)?;
@@ -1009,7 +1074,7 @@ pub fn validate_installer(v: &Value, spec: &EnvironmentSpec) -> Result<()> {
         if !processor["args"].is_array() {
             return Err(error(
                 "unsupportedEnvironment",
-                "安装处理器参数格式不受支持",
+                ui_text!("errors.unsupportedProcessorArguments"),
             ));
         }
     }
@@ -1023,7 +1088,7 @@ pub fn validate_loader_profile(v: &Value, spec: &EnvironmentSpec) -> Result<()> 
     {
         return Err(error(
             "unsupportedEnvironment",
-            "加载器环境描述与目标不一致或不受支持",
+            ui_text!("errors.loaderEnvironmentUnsupportedOrMismatched"),
         ));
     }
     component(text(v, "id")?)?;
@@ -1045,7 +1110,7 @@ pub fn validate_loader_profile(v: &Value, spec: &EnvironmentSpec) -> Result<()> 
     if !correct {
         return Err(error(
             "unsupportedEnvironment",
-            "加载器启动入口代际尚未支持",
+            ui_text!("errors.unsupportedLoaderEntryPoint"),
         ));
     }
     let coordinate = match spec.loader {
@@ -1081,7 +1146,10 @@ pub fn validate_loader_profile(v: &Value, spec: &EnvironmentSpec) -> Result<()> 
         _ => false,
     };
     if !exact {
-        return Err(error("integrity", "加载器版本描述没有精确匹配包指定版本"));
+        return Err(error(
+            "integrity",
+            ui_text!("errors.loaderVersionDiffersFromPackRequirement"),
+        ));
     }
     Ok(())
 }
@@ -1094,7 +1162,12 @@ fn verify_generated_outputs(install: &Value, game: &Path, cancel: &AtomicBool) -
         let coordinate = text(value, "client")?
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
-            .ok_or_else(|| error("unsupportedEnvironment", "未知安装器产物路径格式"))?;
+            .ok_or_else(|| {
+                error(
+                    "unsupportedEnvironment",
+                    ui_text!("errors.unknownInstallerOutputPathFormat"),
+                )
+            })?;
         let path = game.join("libraries").join(maven_path(coordinate)?);
         let checksum = install["data"]
             .get(format!("{name}_SHA"))
@@ -1102,7 +1175,10 @@ fn verify_generated_outputs(install: &Value, game: &Path, cancel: &AtomicBool) -
             .map(|s| s.trim_matches('\''));
         if let Some(checksum) = checksum {
             if !modpack::valid_hash(checksum, 40) {
-                return Err(error("integrity", "安装器产物摘要无效"));
+                return Err(error(
+                    "integrity",
+                    ui_text!("errors.invalidInstallerOutputDigest"),
+                ));
             }
             files::verify(
                 &path,
@@ -1121,11 +1197,14 @@ fn verify_generated_outputs(install: &Value, game: &Path, cancel: &AtomicBool) -
 }
 
 pub fn libraries(profile: &Value, windows_version: &str) -> Result<Vec<EnvironmentResource>> {
-    let libs = profile["libraries"]
-        .as_array()
-        .ok_or_else(|| error("invalidMetadata", "版本描述缺少运行库列表"))?;
+    let libs = profile["libraries"].as_array().ok_or_else(|| {
+        error(
+            "invalidMetadata",
+            ui_text!("errors.versionMetadataMissingLibraries"),
+        )
+    })?;
     if libs.len() > MAX_ENTRIES {
-        return Err(error("packBudget", "运行库数量超出预算"));
+        return Err(error("packBudget", ui_text!("errors.tooManyLibraries")));
     }
     let mut result = Vec::new();
     for lib in libs {
@@ -1138,7 +1217,10 @@ pub fn libraries(profile: &Value, windows_version: &str) -> Result<Vec<Environme
             if let Some(artifact) = downloads.get("artifact") {
                 let path = modpack::relative(text(artifact, "path")?)?;
                 if path != expected_path {
-                    return Err(error("invalidMetadata", "运行库路径与 Maven 坐标不一致"));
+                    return Err(error(
+                        "invalidMetadata",
+                        ui_text!("errors.libraryPathDiffersFromMavenCoordinates"),
+                    ));
                 }
                 let mut item = resource(artifact, format!("libraries/{path}"))?;
                 if artifact["url"].as_str() == Some("") {
@@ -1150,7 +1232,10 @@ pub fn libraries(profile: &Value, windows_version: &str) -> Result<Vec<Environme
                 let classifier = native.replace("${arch}", "64");
                 component(&classifier)?;
                 let artifact = downloads["classifiers"].get(&classifier).ok_or_else(|| {
-                    error("unsupportedEnvironment", "版本缺少 Windows x64 原生依赖")
+                    error(
+                        "unsupportedEnvironment",
+                        ui_text!("errors.missingWindowsX64Natives"),
+                    )
                 })?;
                 let path = modpack::relative(text(artifact, "path")?)?;
                 let mut item = resource(artifact, format!("libraries/{path}"))?;
@@ -1166,7 +1251,7 @@ pub fn libraries(profile: &Value, windows_version: &str) -> Result<Vec<Environme
             let url = format!("{}/{expected_path}", base.trim_end_matches('/'));
             super::http::validate_url(
                 &reqwest::Url::parse(&url)
-                    .map_err(|_| error("invalidMetadata", "运行库地址无效"))?,
+                    .map_err(|_| error("invalidMetadata", ui_text!("errors.invalidLibraryURL")))?,
                 DownloadKind::Environment,
             )?;
             let hashes = if lib.get("sha1").is_some() {
@@ -1189,7 +1274,10 @@ pub fn libraries(profile: &Value, windows_version: &str) -> Result<Vec<Environme
                 || !files::matches(&previous.hashes, &item.hashes)
                 || !files::matches(&item.hashes, &previous.hashes)
             {
-                return Err(error("environmentConflict", "重复运行库声明不一致"));
+                return Err(error(
+                    "environmentConflict",
+                    ui_text!("errors.conflictingLibraryDeclarations"),
+                ));
             }
         } else {
             unique.insert(item.path.clone(), item);
@@ -1204,49 +1292,75 @@ pub fn rules_allow(value: Option<&Value>, windows_version: &str) -> Result<bool>
     let Some(value) = value else {
         return Ok(true);
     };
-    let rules = value
-        .as_array()
-        .ok_or_else(|| error("invalidMetadata", "运行库条件不是数组"))?;
+    let rules = value.as_array().ok_or_else(|| {
+        error(
+            "invalidMetadata",
+            ui_text!("errors.libraryRulesMustBeAnArray"),
+        )
+    })?;
     let mut allowed = false;
     for rule in rules {
         let object = rule
             .as_object()
-            .ok_or_else(|| error("invalidMetadata", "无效的运行库条件"))?;
+            .ok_or_else(|| error("invalidMetadata", ui_text!("errors.invalidLibraryRule")))?;
         if object
             .keys()
             .any(|k| !matches!(k.as_str(), "action" | "os" | "features"))
         {
-            return Err(error("unsupportedEnvironment", "运行库声明了未知条件"));
+            return Err(error(
+                "unsupportedEnvironment",
+                ui_text!("errors.unknownLibraryCondition"),
+            ));
         }
         let action = match text(rule, "action")? {
             "allow" => true,
             "disallow" => false,
-            _ => return Err(error("invalidMetadata", "无效的运行库条件动作")),
+            _ => {
+                return Err(error(
+                    "invalidMetadata",
+                    ui_text!("errors.invalidLibraryRuleAction"),
+                ));
+            }
         };
         let mut matches = true;
         if let Some(os) = rule.get("os") {
             let os = os
                 .as_object()
-                .ok_or_else(|| error("invalidMetadata", "系统条件格式无效"))?;
+                .ok_or_else(|| error("invalidMetadata", ui_text!("errors.invalidOSRuleFormat")))?;
             for (key, value) in os {
-                let value = value
-                    .as_str()
-                    .ok_or_else(|| error("invalidMetadata", "系统条件不是字符串"))?;
+                let value = value.as_str().ok_or_else(|| {
+                    error(
+                        "invalidMetadata",
+                        ui_text!("errors.osConditionMustBeAString"),
+                    )
+                })?;
                 matches &= match key.as_str() {
                     "name" => value == "windows",
                     "arch" => value == "x86_64" || value == "amd64",
                     "version" => regex::Regex::new(value)
-                        .map_err(|_| error("invalidMetadata", "系统版本条件正则无效"))?
+                        .map_err(|_| {
+                            error(
+                                "invalidMetadata",
+                                ui_text!("errors.invalidOSVersionPattern"),
+                            )
+                        })?
                         .is_match(windows_version),
-                    _ => return Err(error("unsupportedEnvironment", "未知系统条件")),
+                    _ => {
+                        return Err(error(
+                            "unsupportedEnvironment",
+                            ui_text!("errors.unknownOSCondition"),
+                        ));
+                    }
                 };
             }
         }
         if let Some(features) = rule.get("features") {
-            for (feature, value) in features
-                .as_object()
-                .ok_or_else(|| error("invalidMetadata", "功能条件格式无效"))?
-            {
+            for (feature, value) in features.as_object().ok_or_else(|| {
+                error(
+                    "invalidMetadata",
+                    ui_text!("errors.invalidFeatureCondition"),
+                )
+            })? {
                 // 标准客户端安装不启用演示、快捷启动及自定义分辨率等启动选项。
                 if !matches!(
                     feature.as_str(),
@@ -1257,11 +1371,17 @@ pub fn rules_allow(value: Option<&Value>, windows_version: &str) -> Result<bool>
                         | "is_quick_play_multiplayer"
                         | "is_quick_play_realms"
                 ) {
-                    return Err(error("unsupportedEnvironment", "未知客户端功能条件"));
+                    return Err(error(
+                        "unsupportedEnvironment",
+                        ui_text!("errors.unknownClientFeatureCondition"),
+                    ));
                 }
-                matches &= !value
-                    .as_bool()
-                    .ok_or_else(|| error("invalidMetadata", "功能条件不是布尔值"))?;
+                matches &= !value.as_bool().ok_or_else(|| {
+                    error(
+                        "invalidMetadata",
+                        ui_text!("errors.featureConditionMustBeBoolean"),
+                    )
+                })?;
             }
         }
         if matches {
@@ -1275,7 +1395,10 @@ pub fn maven_path(coordinate: &str) -> Result<String> {
     let (coordinate, extension) = coordinate.split_once('@').unwrap_or((coordinate, "jar"));
     let parts: Vec<_> = coordinate.split(':').collect();
     if !(3..=4).contains(&parts.len()) {
-        return Err(error("invalidMetadata", "无效 Maven 坐标"));
+        return Err(error(
+            "invalidMetadata",
+            ui_text!("errors.invalidMavenCoordinates"),
+        ));
     }
     for part in &parts {
         component(part)?;
@@ -1298,9 +1421,12 @@ fn validate_resources(items: &[EnvironmentResource]) -> Result<()> {
     let total = items
         .iter()
         .try_fold(0u64, |sum, r| sum.checked_add(r.bytes.unwrap_or(0)))
-        .ok_or_else(|| error("packBudget", "环境资源大小溢出"))?;
+        .ok_or_else(|| error("packBudget", ui_text!("errors.environmentSizeOverflow")))?;
     if items.len() > MAX_ENTRIES || total > MAX_EXPANDED {
-        return Err(error("packBudget", "环境资源超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.environmentResourcesExceedLimit"),
+        ));
     }
     Ok(())
 }
@@ -1311,27 +1437,46 @@ pub fn read_json(path: &Path) -> Result<Value> {
         .take(MAX_MANIFEST + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_MANIFEST {
-        return Err(error("packBudget", "环境描述超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.environmentMetadataTooLarge"),
+        ));
     }
-    serde_json::from_slice(&bytes).map_err(|_| error("invalidMetadata", "环境描述不是 JSON"))
+    serde_json::from_slice(&bytes).map_err(|_| {
+        error(
+            "invalidMetadata",
+            ui_text!("errors.environmentMetadataIsNotJSON"),
+        )
+    })
 }
 fn zip_json(zip: &mut zip::ZipArchive<fs::File>, name: &str) -> Result<Value> {
-    let entry = zip
-        .by_name(name)
-        .map_err(|_| error("unsupportedEnvironment", "安装器缺少环境描述"))?;
+    let entry = zip.by_name(name).map_err(|_| {
+        error(
+            "unsupportedEnvironment",
+            ui_text!("errors.installerMissingEnvironmentMetadata"),
+        )
+    })?;
     let mut bytes = Vec::new();
     entry.take(MAX_MANIFEST + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_MANIFEST {
-        return Err(error("packBudget", "安装器环境描述超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.installerMetadataTooLarge"),
+        ));
     }
-    serde_json::from_slice(&bytes).map_err(|_| error("invalidMetadata", "安装器环境描述无效"))
+    serde_json::from_slice(&bytes).map_err(|_| {
+        error(
+            "invalidMetadata",
+            ui_text!("errors.invalidInstallerMetadata"),
+        )
+    })
 }
 fn resource(v: &Value, path: String) -> Result<EnvironmentResource> {
     Ok(EnvironmentResource {
         path: modpack::relative(&path)?,
         url: v["url"]
             .as_str()
-            .ok_or_else(|| error("invalidMetadata", "环境资源缺少 url"))?
+            .ok_or_else(|| error("invalidMetadata", ui_text!("errors.missingResourceURL")))?
             .into(),
         hashes: sha1(v)?,
         bytes: Some(size(v)?),
@@ -1340,7 +1485,10 @@ fn resource(v: &Value, path: String) -> Result<EnvironmentResource> {
 fn sha1(v: &Value) -> Result<PackHashes> {
     let hash = text(v, "sha1")?;
     if !modpack::valid_hash(hash, 40) {
-        return Err(error("integrity", "官方环境资源缺少有效 SHA-1"));
+        return Err(error(
+            "integrity",
+            ui_text!("errors.invalidOfficialResourceSHA1"),
+        ));
     }
     Ok(PackHashes {
         sha1: Some(hash.into()),
@@ -1351,17 +1499,30 @@ fn size(v: &Value) -> Result<u64> {
     v["size"]
         .as_u64()
         .filter(|n| *n <= modpack::MAX_FILE)
-        .ok_or_else(|| error("packBudget", "环境文件大小无效或超出预算"))
+        .ok_or_else(|| {
+            error(
+                "packBudget",
+                ui_text!("errors.invalidOrExcessiveEnvironmentFileSize"),
+            )
+        })
 }
 fn has_hash(hash: &PackHashes) -> bool {
     hash.sha1.is_some() || hash.sha256.is_some() || hash.sha512.is_some()
 }
 fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    modpack::string(v, key).map_err(|_| error("invalidMetadata", format!("环境描述缺少字段 {key}")))
+    modpack::string(v, key).map_err(|_| {
+        error(
+            "invalidMetadata",
+            format!(ui_text!("errors.missingEnvironmentField"), key = key),
+        )
+    })
 }
 pub fn component(value: &str) -> Result<&str> {
     if modpack::relative(value)? != value || value.contains('/') {
-        return Err(error("invalidMetadata", "环境名称必须是单个合法路径段"));
+        return Err(error(
+            "invalidMetadata",
+            ui_text!("errors.useOneValidPathSegmentForEnvironment"),
+        ));
     }
     Ok(value)
 }
@@ -1378,7 +1539,10 @@ fn existing_parents(root: &Path, path: &str) -> Result<Vec<fs::File>> {
 }
 pub fn check_space(path: &Path, required: u64) -> Result<()> {
     if crate::storage::platform::available_space(path)? < required {
-        return Err(error("insufficientSpace", "目标磁盘空间不足"));
+        return Err(error(
+            "insufficientSpace",
+            ui_text!("errors.insufficientDestinationSpace"),
+        ));
     }
     Ok(())
 }
@@ -1394,7 +1558,10 @@ fn write_exact(root: &Path, path: &str, bytes: &[u8], cancel: &AtomicBool) -> Re
         if existing != bytes {
             return Err(error(
                 "environmentConflict",
-                format!("暂存环境描述发生变化：{path}"),
+                format!(
+                    ui_text!("errors.stagedEnvironmentMetadataChanged"),
+                    path = path
+                ),
             ));
         }
         return Ok(());

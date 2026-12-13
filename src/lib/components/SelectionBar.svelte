@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import SelectionMenu from "./SelectionMenu.svelte";
   import type { Selection } from "./selection.svelte";
 
@@ -13,16 +14,16 @@
   <div class="selection-float motion-appear">
     <div class="commands" role="group" tabindex="-1" use:focusBar aria-label={action.label}>
       <div class="purpose">
-        <strong>{action.single ? "当前处于单选模式" : "当前处于多选模式"}</strong>
+        <strong>{action.single ? tr("selection.singleSelection") : tr("selection.active")}</strong>
         <span>{action.label}</span>
       </div>
       {#if !action.single}
         <SelectionMenu page={action.page()} ids={selection.ids} onchange={ids => selection.ids = ids} />
       {/if}
-      <button class="primary" disabled={busy || !selection.ids.length} onclick={() => selection.confirm()}>确认</button>
-      <button onclick={() => selection.cancel()}>退出</button>
+      <button class="primary" disabled={busy || !selection.ids.length} onclick={() => selection.confirm()}>{tr("common.confirm")}</button>
+      <button onclick={() => selection.cancel()}>{tr("common.exit")}</button>
     </div>
-    <div class="count" role="status">已选 <strong>{selection.ids.length}</strong> 个文件</div>
+    <div class="count" role="status">{tr("selection.selectedCount", { count: selection.ids.length })}</div>
   </div>
 {/if}
 
@@ -53,5 +54,5 @@
   .purpose strong { color: var(--accent); }
   .purpose span, .count { font-size: 12px; color: var(--muted); }
   .count { padding: 3px 12px; border-color: var(--line); }
-  .count strong { font-variant-numeric: tabular-nums; color: var(--accent); }
+  .count { font-variant-numeric: tabular-nums; }
 </style>

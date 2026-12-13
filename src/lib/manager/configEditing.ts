@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import type { ConfigFormat, ConfigValueKind } from "../generated/Config";
 export type Candidate = {
@@ -52,12 +53,12 @@ export function literal(kind: ConfigValueKind, value: string, format: ConfigForm
         return value === "true" ? "true" : "false";
     // 数字由 Rust 解析器校验，禁止把表单输入拼接为其他键、注释或结构。
     if (!value || !/^[+\-0-9a-fA-Fxob_.eE]+$/.test(value) || !/[0-9]/.test(value))
-        throw new Error("请输入完整的数字");
+        throw new Error(tr("configEditor.enterACompleteNumber"));
     if (kind === "integer" && !/^[+-]?(?:[0-9][0-9_]*|0[xX][0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+)$/.test(value))
-        throw new Error("此配置项需要整数");
+        throw new Error(tr("configEditor.anIntegerIsRequired"));
     if (kind === "float") {
         if (!/^[+-]?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?$/.test(value))
-            throw new Error("此配置项需要数字，可使用小数或科学计数法");
+            throw new Error(tr("configEditor.enterANumberInDecimalOr"));
         if (!/[.eE]/.test(value))
             return value + ".0";
     }
@@ -73,7 +74,7 @@ export function replaceSpans(source: string, patches: Patch[]) {
     const chunks: string[] = [];
     for (const p of patches.sort((a, b) => a.start - b.start || a.end - b.end)) {
         if (p.start < pos)
-            throw new Error("编辑区间已变化，请切换文本模式检查");
+            throw new Error(tr("configEditor.theEditRangeChangedCheckThe"));
         chunks.push(source.slice(pos, p.start), p.text);
         pos = p.end;
     }
@@ -190,85 +191,4 @@ export function textareaEdit(old: string, next: string) {
     let index = 0;
     return old.slice(0, head) + changed.replace(/\n/g, () => endings[index++] ?? newline) + old.slice(tail);
 }
-export type DiffLine = {
-    op: string;
-    line: number;
-    text: string;
-};
-export function lineDiff(before: string, after: string, limit: number) {
-    if (before === after)
-        return { count: 0, lines: [] };
-    const lines = (s: string) => s.match(/[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+$/g) ?? [];
-    const a = lines(before), b = lines(after), out: DiffLine[] = [];
-    let count = 0;
-    function emit(op: string, line: number, text: string) {
-        if (count < limit)
-            out.push({ op, line, text });
-        count++;
-    }
-    let start = 0, ae = a.length, be = b.length;
-    while (start < ae && start < be && a[start] === b[start])
-        start++;
-    while (ae > start && be > start && a[ae - 1] === b[be - 1]) {
-        ae--;
-        be--;
-    }
-    // 以两侧唯一的相同行构造有序锚点，避免大文件逐行比较产生平方级开销。
-    const unique = (v: string[], end: number) => {
-        const m = new Map<string, number>();
-        for (let i = start; i < end; i++)
-            m.set(v[i], m.has(v[i]) ? -1 : i);
-        return m;
-    };
-    const left = unique(a, ae), right = unique(b, be);
-    const anchors: {
-        i: number;
-        j: number;
-        prev: number;
-    }[] = [], tails: number[] = [];
-    for (let i = start; i < ae; i++) {
-        const j = right.get(a[i]);
-        if (left.get(a[i]) !== i || j === undefined || j < 0)
-            continue;
-        let lo = 0, hi = tails.length;
-        while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (anchors[tails[mid]].j < j)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        anchors.push({ i, j, prev: lo ? tails[lo - 1] : -1 });
-        tails[lo] = anchors.length - 1;
-    }
-    const chain: {
-        i: number;
-        j: number;
-    }[] = [];
-    for (let k = tails.at(-1) ?? -1; k >= 0; k = anchors[k].prev)
-        chain.push(anchors[k]);
-    chain.reverse().push({ i: ae, j: be });
-    let i = start, j = start;
-    for (const anchor of chain) {
-        while (i < anchor.i && j < anchor.j && a[i] === b[j]) {
-            i++;
-            j++;
-        }
-        let endA = anchor.i, endB = anchor.j;
-        while (endA > i && endB > j && a[endA - 1] === b[endB - 1]) {
-            endA--;
-            endB--;
-        }
-        while (i < endA) {
-            emit("−", i + 1, a[i]);
-            i++;
-        }
-        while (j < endB) {
-            emit("+", j + 1, b[j]);
-            j++;
-        }
-        i = anchor.i + 1;
-        j = anchor.j + 1;
-    }
-    return { count, lines: out };
-}
+export { lineDiff, type DiffLine } from "./lineDiff";

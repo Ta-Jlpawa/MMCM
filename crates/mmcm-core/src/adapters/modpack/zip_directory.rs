@@ -5,13 +5,21 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 pub(super) fn count<R: Read + Seek>(reader: &mut BufReader<R>) -> Result<usize> {
     let length = reader.seek(SeekFrom::End(0))?;
     if length > MAX_ARCHIVE {
-        return Err(error("packBudget", "整合包归档超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.modpackArchiveTooLarge"),
+        ));
     }
     let tail_length = length.min(65535 + 22);
     reader.seek(SeekFrom::End(-(tail_length as i64)))?;
     let mut tail = vec![0; tail_length as usize];
     reader.read_exact(&mut tail)?;
-    let invalid = || error("invalidPack", "ZIP 中央目录无效或不支持分卷归档");
+    let invalid = || {
+        error(
+            "invalidPack",
+            ui_text!("errors.invalidZIPDirectoryOrSplitArchive"),
+        )
+    };
     let end = (0..tail.len().saturating_sub(21))
         .rev()
         .find(|&p| {
@@ -58,7 +66,7 @@ pub(super) fn count<R: Read + Seek>(reader: &mut BufReader<R>) -> Result<usize> 
         }
     }
     if entries > MAX_ENTRIES as u64 || bytes > 256 * 1024 * 1024 {
-        return Err(error("packBudget", "ZIP 中央目录超出预算"));
+        return Err(error("packBudget", ui_text!("errors.zipDirectoryTooLarge")));
     }
     if start.checked_add(bytes) != Some(boundary) {
         return Err(invalid());
@@ -73,7 +81,7 @@ pub(super) fn count<R: Read + Seek>(reader: &mut BufReader<R>) -> Result<usize> 
         }
         let n = u16::from_le_bytes([block[28], block[29]]);
         if n == 0 || n > 2048 {
-            return Err(error("packPath", "归档名称超出预算"));
+            return Err(error("packPath", ui_text!("errors.archiveNameTooLong")));
         }
         let extra = u16::from_le_bytes([block[30], block[31]]);
         let comment = u16::from_le_bytes([block[32], block[33]]);

@@ -15,14 +15,17 @@ pub struct Fingerprint {
     pub size: u64,
 }
 pub fn read(path: &Path, expected: &str, cancel: &AtomicBool) -> RemoteResult<Fingerprint> {
-    let mut input =
-        super::scan::open_read(path).map_err(|_| RemoteError::new("io", "无法稳定读取模组文件"))?;
+    let mut input = super::scan::open_read(path)
+        .map_err(|_| RemoteError::new("io", ui_text!("errors.cannotReadAStableModFile")))?;
     let size = input
         .metadata()
-        .map_err(|_| RemoteError::new("io", "无法读取模组大小"))?
+        .map_err(|_| RemoteError::new("io", ui_text!("errors.cannotReadModSize")))?
         .len();
     if size > super::binary_files::MAX_JAR_BYTES {
-        return Err(RemoteError::new("restricted", "模组文件超出读取预算"));
+        return Err(RemoteError::new(
+            "restricted",
+            ui_text!("errors.modExceedsReadLimit"),
+        ));
     }
     let mut a = Sha256::new();
     let mut b = Sha1::new();
@@ -32,7 +35,7 @@ pub fn read(path: &Path, expected: &str, cancel: &AtomicBool) -> RemoteResult<Fi
         cancelled(cancel)?;
         let n = input
             .read(&mut buffer)
-            .map_err(|_| RemoteError::new("io", "读取模组中断"))?;
+            .map_err(|_| RemoteError::new("io", ui_text!("errors.modReadInterrupted")))?;
         if n == 0 {
             break;
         }
@@ -43,12 +46,12 @@ pub fn read(path: &Path, expected: &str, cancel: &AtomicBool) -> RemoteResult<Fi
     if format!("{:x}", a.finalize()) != expected {
         return Err(RemoteError::new(
             "stalePlan",
-            "模组内容已变化，请刷新后重试",
+            ui_text!("errors.modChangedRefreshAndRetry"),
         ));
     }
     input
         .rewind()
-        .map_err(|_| RemoteError::new("io", "无法重新定位模组文件"))?;
+        .map_err(|_| RemoteError::new("io", ui_text!("errors.cannotLocateModFileAgain")))?;
     let mut h = 1 ^ normalized;
     let mut tail = [0u8; 4];
     let mut used = 0;
@@ -56,7 +59,7 @@ pub fn read(path: &Path, expected: &str, cancel: &AtomicBool) -> RemoteResult<Fi
         cancelled(cancel)?;
         let n = input
             .read(&mut buffer)
-            .map_err(|_| RemoteError::new("io", "读取指纹中断"))?;
+            .map_err(|_| RemoteError::new("io", ui_text!("errors.fingerprintReadInterrupted")))?;
         if n == 0 {
             break;
         }

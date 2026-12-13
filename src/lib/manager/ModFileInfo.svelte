@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { tooltip } from "../components/tooltip";
   import ModTags from "./ModTags.svelte";
   import { modInformation } from "./modInformation";
@@ -18,12 +19,12 @@
     tags: Record<string, string[]>;
     oninspect?: () => void;
   } = $props();
-  const names: Record<string, string> = {
+  const names: Record<string, string> = $derived({
     fabric: "Fabric",
     forge: "Forge",
     neoForge: "NeoForge",
-    unknown: "未知加载器",
-  };
+    unknown: tr("common.unknownLoader"),
+  });
   const top = $derived(file.mods.filter((m) => !m.nestedPath));
   $effect(() => {
     $onlineRevision;

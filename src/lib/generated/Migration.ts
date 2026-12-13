@@ -1,6 +1,6 @@
 // 此文件由 pnpm bindings 生成，请勿手动修改。
 
-import type { ChangeScope } from './Commands';
+import type { UiMessage, ChangeScope } from './Commands';
 
 export type MigrationRoot = "instance" | "gameRoot";
 
@@ -16,6 +16,6 @@ export type MigrationPreview = { id: string, source: string, target: string, con
 
 export type MigrationEstimate = { bytes: string, files: number, skipped: Array<string>, };
 
-export type MigrationProgress = { active: boolean, phase: string, bytes: string, totalBytes: string, completed: number, total: number, };
+export type MigrationProgress = { ui?: UiMessage, active: boolean, phase: string, bytes: string, totalBytes: string, completed: number, total: number, };
 
 export type MigrationOutcome = { success: boolean, message: string, skipped: Array<string>, residuals: Array<string>, scope: ChangeScope, };

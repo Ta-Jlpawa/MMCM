@@ -53,6 +53,7 @@ struct Spec {
     paths: Vec<PathBuf>,
 }
 struct Plan {
+    named_items: Vec<String>,
     view: MigrationPreview,
     request: MigrationRequest,
     source_id: String,
@@ -112,7 +113,7 @@ impl MigrationService {
             .map_err(|_| {
                 super::library_error::LibraryError::Rejected(CommandError::new(
                     "busy",
-                    "已有迁移操作正在处理",
+                    ui_text!("errors.anotherTransferIsRunning"),
                 ))
             })?;
         self.cancel.store(false, Ordering::Release);
@@ -126,6 +127,7 @@ impl MigrationService {
     pub fn progress(&self) -> MigrationProgress {
         let mut p = self.progress.lock().unwrap().clone();
         p.active = self.active();
+        p.ui = crate::domain::UiMessage::describe(&p.phase);
         p
     }
     pub fn cancel(&self) {
@@ -134,7 +136,10 @@ impl MigrationService {
     pub fn release(&self, id: &str) -> Result<()> {
         if self.active() {
             return Err(super::library_error::LibraryError::Rejected(
-                CommandError::new("busy", "请先取消迁移并等待回退完成"),
+                CommandError::new(
+                    "busy",
+                    ui_text!("errors.cancelTransferAndWaitForRollbackFirst"),
+                ),
             ));
         }
         let mut state = self.state.lock().unwrap();
@@ -145,7 +150,7 @@ impl MigrationService {
         Ok(())
     }
     pub fn discover(&self, source_id: &str, mode: MigrationRoot) -> Result<MigrationDiscovery> {
-        let _active = self.begin("发现迁移内容")?;
+        let _active = self.begin(ui_text!("progress.discoveringTransferItems"))?;
         let catalog = self.store.directories()?;
         let root = location(&catalog, source_id, mode)?;
         // 会话仅缓存实例路径，不保留完整模组库；正式准备仍读取最新登记信息。
@@ -183,8 +188,12 @@ impl MigrationService {
             created: Instant::now(),
         };
         for (category, name, relative) in [
-            ("settings", "原版游戏设置", "options.txt"),
-            ("servers", "服务器列表", "servers.dat"),
+            (
+                "settings",
+                ui_text!("backend.minecraftSettings"),
+                "options.txt",
+            ),
+            ("servers", ui_text!("backend.serverList"), "servers.dat"),
         ] {
             add(&mut d, category, name, vec![relative.into()], false)?;
         }
@@ -217,8 +226,20 @@ impl MigrationService {
                 Err(e) => d.view.notices.push(format!("{folder}：{e}")),
             }
         }
-        add(&mut d, "dh", "Distant Horizons 全部数据", vec![], true)?;
-        add(&mut d, "xaero", "Xaero 全部地图与路标", vec![], true)?;
+        add(
+            &mut d,
+            "dh",
+            ui_text!("backend.allDistantHorizonsData"),
+            vec![],
+            true,
+        )?;
+        add(
+            &mut d,
+            "xaero",
+            ui_text!("backend.allXaeroMapsAndWaypoints"),
+            vec![],
+            true,
+        )?;
         let view = d.view.clone();
         *self.state.lock().unwrap() = State {
             discovery: Some(d),
@@ -238,7 +259,7 @@ impl MigrationService {
         })
     }
     fn preview(&self, request: MigrationRequest, prepare: bool) -> Result<MigrationPreview> {
-        let _active = self.begin("统计选中内容")?;
+        let _active = self.begin(ui_text!("progress.calculatingSelectionSize"))?;
         let mut state = self.state.lock().unwrap();
         state.plan = None;
         let d = state
@@ -248,7 +269,7 @@ impl MigrationService {
             .ok_or_else(|| {
                 super::library_error::LibraryError::Rejected(CommandError::new(
                     "stalePlan",
-                    "迁移选择已失效，请重新打开窗口",
+                    ui_text!("errors.selectionExpiredReopenTheWindow"),
                 ))
             })?;
         let (source, target) = if prepare {
@@ -258,15 +279,16 @@ impl MigrationService {
                 location(&catalog, &request.target_id, request.target_root)?,
             )
         } else {
-            let (instance, game_root) = d
-                .locations
-                .get(&request.target_id)
-                .ok_or_else(|| rule("目标不在当前发现会话中，请重新发现"))?;
+            let (instance, game_root) = d.locations.get(&request.target_id).ok_or_else(|| {
+                rule(ui_text!(
+                    "errors.destinationMissingFromCurrentSessionRescan"
+                ))
+            })?;
             let target_path = match request.target_root {
                 MigrationRoot::Instance => instance,
                 MigrationRoot::GameRoot => game_root
                     .as_ref()
-                    .ok_or_else(|| rule("实例没有所属游戏根目录"))?,
+                    .ok_or_else(|| rule(ui_text!("errors.instanceHasNoGameRoot")))?,
             };
             (
                 GameDirectory::open(d.root.path())?,
@@ -275,21 +297,35 @@ impl MigrationService {
         };
         if source.identity != d.root.identity {
             return Err(super::library_error::LibraryError::Rejected(
-                CommandError::new("sourceChanged", "来源目录已改变，请重新发现"),
+                CommandError::new(
+                    "sourceChanged",
+                    ui_text!("errors.sourceFolderChangedRescan"),
+                ),
             ));
         }
         if target.identity == source.identity {
-            return Err(rule("来源和目标使用同一个实际数据目录"));
+            return Err(rule(ui_text!("errors.sourceAndTargetShareAPhysicalData")));
         }
         let mut paths = BTreeSet::new();
         let mut names = vec![];
+        let mut named_items = vec![];
         let mut skipped = vec![];
         let mut dh = false;
         for id in request.item_ids.iter().collect::<BTreeSet<_>>() {
-            let spec = d.specs.get(id).ok_or_else(|| rule("选择包含未知项目"))?;
+            let spec = d
+                .specs
+                .get(id)
+                .ok_or_else(|| rule(ui_text!("errors.unknownItemSelected")))?;
             let item = d.view.items.iter().find(|i| &i.id == id).unwrap();
             if let Some(error) = &item.error {
                 return Err(rule(error));
+            }
+            // 用户的存档名和资源包名即使恰好与提示文案相同，也不应翻译。
+            if matches!(
+                spec.category.as_str(),
+                "settings" | "servers" | "dh" | "xaero"
+            ) {
+                named_items.push(item.name.clone());
             }
             names.push(item.name.clone());
             if spec.category == "dh" {
@@ -305,7 +341,7 @@ impl MigrationService {
                 }
             } else {
                 if !source.path().join(&spec.paths[0]).exists() {
-                    return Err(rule("选中的来源项目已消失，请重新发现"));
+                    return Err(rule(ui_text!("errors.sourceItemDisappearedRescan")));
                 }
                 paths.extend(spec.paths.clone());
             }
@@ -322,8 +358,8 @@ impl MigrationService {
                 }
                 if !target.path().join(&world).join("level.dat").is_file() {
                     skipped.push(format!(
-                        "{}：目标缺少同名存档，保留来源 DH 数据",
-                        world.display()
+                        ui_text!("errors.noMatchingWorldKeepingSourceDHData"),
+                        world = world.display()
                     ));
                     continue;
                 }
@@ -350,7 +386,7 @@ impl MigrationService {
             if comparison_path(&a).starts_with(comparison_path(&b))
                 || comparison_path(&b).starts_with(comparison_path(&a))
             {
-                return Err(rule("来源和目标路径相互重叠"));
+                return Err(rule(ui_text!("errors.sourceAndTargetPathsOverlap")));
             }
             let cached = match d.inventories.entry(relative.clone()) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -399,7 +435,7 @@ impl MigrationService {
                 .iter()
                 .any(|p| p.ancestors().any(|a| source_paths.contains(a)))
         {
-            return Err(rule("选择的来源与目标项目交叉"));
+            return Err(rule(ui_text!("errors.selectedSourceAndTargetItemsOverlap")));
         }
         let view = MigrationPreview {
             id: if prepare {
@@ -417,6 +453,7 @@ impl MigrationService {
         };
         if prepare {
             state.plan = Some(Plan {
+                named_items,
                 view: view.clone(),
                 request,
                 source_id: d.source_id.clone(),
@@ -449,7 +486,7 @@ impl MigrationService {
         replace: bool,
         fault: Option<usize>,
     ) -> Result<MigrationOutcome> {
-        let _active = self.begin("准备复制")?;
+        let _active = self.begin(ui_text!("progress.preparingToCopy"))?;
         self.executing.store(true, Ordering::Release);
         let _executing = Active(self.executing.clone());
         let plan = self
@@ -462,17 +499,19 @@ impl MigrationService {
             .ok_or_else(|| {
                 super::library_error::LibraryError::Rejected(CommandError::new(
                     "stalePlan",
-                    "迁移计划已过期，请重新检查",
+                    ui_text!("errors.transferPlanExpiredRecheck"),
                 ))
             })?;
         if !replace && !plan.view.conflicts.is_empty() {
-            return Err(rule("存在冲突，尚未确认替换"));
+            return Err(rule(ui_text!(
+                "errors.conflictsRequireReplacementConfirmation"
+            )));
         }
         if plan.units.is_empty() {
             return Ok(MigrationOutcome {
                 scope: ChangeScope::default(),
                 success: true,
-                message: "没有可迁移的内容，未修改文件".into(),
+                message: ui_text!("errors.nothingToTransferNoFilesChanged").into(),
                 skipped: plan.view.skipped,
                 residuals: vec![],
             });
@@ -496,7 +535,10 @@ impl MigrationService {
             || platform::available_space(plan.target.path())? < needed.saturating_add(1024 * 1024)
         {
             return Err(super::library_error::LibraryError::Rejected(
-                CommandError::new("insufficientSpace", "目标磁盘空间不足，未修改文件"),
+                CommandError::new(
+                    "insufficientSpace",
+                    ui_text!("errors.insufficientTargetSpaceNoFilesChanged"),
+                ),
             ));
         }
         let target_stage = plan
@@ -519,7 +561,8 @@ impl MigrationService {
         let total = plan.units.len() as u32;
         *self.progress.lock().unwrap() = MigrationProgress {
             active: true,
-            phase: "复制并校验".into(),
+            ui: None,
+            phase: ui_text!("progress.copyingAndVerifying").into(),
             bytes: "0".into(),
             total_bytes: needed.to_string(),
             completed: 0,
@@ -531,7 +574,7 @@ impl MigrationService {
             if plan.request.mode == MigrationMode::Move {
                 fs::create_dir(&source_stage)?;
             }
-            write_journal(&journal, &plan, &changes, "准备")?;
+            write_journal(&journal, &plan, &changes, ui_text!("progress.preparing"))?;
             // 数据库和其日志的读取句柄在整个复制阶段保持打开，拒绝并发写入。
             let mut readers = BTreeMap::new();
             let mut reader_budget = crate::storage::diagnostics::MigrationReaders::default();
@@ -563,7 +606,7 @@ impl MigrationService {
                             p.bytes = (p.bytes.parse::<u64>().unwrap_or(0) + count).to_string();
                         })?;
                         if hash_stream(&path, &self.cancel)? != expected {
-                            return Err(rule("复制内容校验失败"));
+                            return Err(rule(ui_text!("errors.copyVerificationFailed")));
                         }
                     }
                 }
@@ -578,7 +621,7 @@ impl MigrationService {
             // 释放文件读取锁后才进行目录改名；父目录保护保持到提交结束。
             drop(readers);
             drop(reader_budget);
-            self.progress.lock().unwrap().phase = "应用更改".into();
+            self.progress.lock().unwrap().phase = ui_text!("progress.applyingChanges").into();
             for (n, u) in plan.units.iter().enumerate() {
                 check_cancel(&self.cancel)?;
                 if fault == Some(n) {
@@ -607,7 +650,7 @@ impl MigrationService {
                     moved: false,
                     installed,
                 });
-                write_journal(&journal, &plan, &changes, "提交前")?;
+                write_journal(&journal, &plan, &changes, ui_text!("errors.beforeCommit"))?;
                 let c = changes.last_mut().unwrap();
                 if !u.target.is_empty() {
                     fs::rename(
@@ -623,7 +666,7 @@ impl MigrationService {
                     )?;
                     c.new = true;
                 }
-                write_journal(&journal, &plan, &changes, "目标已应用")?;
+                write_journal(&journal, &plan, &changes, ui_text!("errors.targetUpdated"))?;
                 if fault == Some(usize::MAX - 1) {
                     let destination = plan.target.path().join(&u.relative);
                     fs::write(
@@ -632,13 +675,13 @@ impl MigrationService {
                         } else {
                             destination
                         },
-                        "外部更改",
+                        ui_text!("errors.externalChanges"),
                     )?;
                     return Err(rule("测试注入回退冲突"));
                 }
             }
             if plan.request.mode == MigrationMode::Move {
-                self.progress.lock().unwrap().phase = "移除来源".into();
+                self.progress.lock().unwrap().phase = ui_text!("progress.removingOriginals").into();
                 for c in &mut changes {
                     check_cancel(&self.cancel)?;
                     let u = &plan.units[c.index];
@@ -654,14 +697,19 @@ impl MigrationService {
                         return Err(rule("测试注入来源移除失败"));
                     }
                 }
-                write_journal(&journal, &plan, &changes, "来源已保留")?;
+                write_journal(
+                    &journal,
+                    &plan,
+                    &changes,
+                    ui_text!("errors.originalsRetained"),
+                )?;
             }
             check_cancel(&self.cancel)?;
             scope = self.save_record(&plan)?;
             Ok(())
         })();
         if let Err(error) = run {
-            self.progress.lock().unwrap().phase = "正在回退".into();
+            self.progress.lock().unwrap().phase = ui_text!("progress.rollingBack").into();
             let mut failures = vec![];
             for c in changes.iter().rev() {
                 let u = &plan.units[c.index];
@@ -670,19 +718,21 @@ impl MigrationService {
                 let restore = (|| -> Result<()> {
                     if c.moved {
                         if src.exists() {
-                            return Err(rule("来源位置已被外部创建"));
+                            return Err(rule(ui_text!("errors.sourceLocationCreatedExternally")));
                         }
                         fs::rename(source_stage.join(c.index.to_string()), &src)?;
                     }
                     if c.new {
                         if snapshot_path(&dst, &AtomicBool::new(false))? != c.installed {
-                            return Err(rule("目标已被外部改变，保留恢复材料"));
+                            return Err(rule(ui_text!(
+                                "errors.targetChangedExternallyRecoveryFilesRetained"
+                            )));
                         }
                         remove(&dst)?;
                     }
                     if c.old {
                         if dst.exists() {
-                            return Err(rule("目标位置已被外部创建"));
+                            return Err(rule(ui_text!("errors.targetLocationCreatedExternally")));
                         }
                         fs::rename(target_stage.join(format!("old-{}", c.index)), &dst)?;
                     }
@@ -701,14 +751,15 @@ impl MigrationService {
                 return Ok(MigrationOutcome {
                     scope: ChangeScope::default(),
                     success: false,
-                    message: format!("迁移未完成，本次改动已回退：{error}"),
+                    message: format!(ui_text!("errors.transferRolledBack"), error = error),
                     skipped: plan.view.skipped,
                     residuals,
                 });
             }
             let message = format!(
-                "迁移失败，部分改动未能回退：{error}\n{}",
-                failures.join("\n")
+                ui_text!("errors.transferFailedSomeChangesRemainN"),
+                error = error,
+                details = failures.join("\n")
             );
             let _ = fs::write(journal.join("failure.txt"), &message);
             return Ok(MigrationOutcome {
@@ -726,15 +777,15 @@ impl MigrationService {
                 ],
             });
         }
-        let _ = write_journal(&journal, &plan, &changes, "完成");
+        let _ = write_journal(&journal, &plan, &changes, ui_text!("progress.done"));
         let residuals = cleanup(&[&target_stage, &source_stage, &journal]);
         Ok(MigrationOutcome {
             scope,
             success: true,
             message: if residuals.is_empty() {
-                "迁移完成".into()
+                ui_text!("backend.transferComplete").into()
             } else {
-                "迁移完成，临时材料清理失败，请查看所示路径".into()
+                ui_text!("backend.transferCompleteTemporaryFilesRemainAtThe").into()
             },
             skipped: plan.view.skipped,
             residuals,
@@ -746,7 +797,7 @@ impl MigrationService {
             || location(&c, &p.request.target_id, p.request.target_root)?.identity
                 != p.target.identity
         {
-            return Err(rule("实例或数据目录已改变，请重新检查"));
+            return Err(rule(ui_text!("errors.instanceOrDataFolderChangedRecheck")));
         }
         Ok(())
     }
@@ -766,6 +817,7 @@ impl MigrationService {
             bytes: p.view.bytes.clone(),
         };
         let record = AppendRecord {
+            messages: crate::domain::UiMessage::list(p.named_items.iter().chain(&summary.skipped)),
             id: p.view.id.clone(),
             completed_at: crate::application::online_store::now(),
             kind: "migration".into(),
@@ -830,7 +882,7 @@ fn children(root: &Path, relative: &Path) -> Result<Vec<PathBuf>> {
                 let entry = entry?;
                 result.push(relative.join(entry.file_name()));
                 if result.len() > 100000 {
-                    return Err(rule("目录项目过多"));
+                    return Err(rule(ui_text!("errors.tooManyFolderEntries")));
                 }
             }
             result.sort();
@@ -871,7 +923,7 @@ fn dh_databases(root: &Path) -> Result<Vec<PathBuf>> {
 fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Acquire) {
         Err(super::library_error::LibraryError::Rejected(
-            CommandError::new("cancelled", "操作已取消"),
+            CommandError::new("cancelled", ui_text!("errors.operationCancelled")),
         ))
     } else {
         Ok(())
@@ -887,7 +939,7 @@ fn open_stable(path: &Path) -> Result<File> {
     }
     let f = o.open(path)?;
     if !platform::regular_file(&f)? {
-        return Err(rule("不能迁移链接或共享文件"));
+        return Err(rule(ui_text!("errors.cannotTransferLinksOrSharedFiles")));
     }
     Ok(f)
 }
@@ -932,7 +984,7 @@ fn snapshot_path(path: &Path, cancel: &AtomicBool) -> Result<Inventory> {
             Err(e) => return Err(e.into()),
         };
         if m.file_type().is_symlink() {
-            return Err(rule("不能迁移符号链接"));
+            return Err(rule(ui_text!("errors.cannotTransferSymbolicLinks")));
         }
         let handle = if m.is_dir() {
             platform::directory_guard(&p)?
@@ -956,7 +1008,7 @@ fn snapshot_path(path: &Path, cancel: &AtomicBool) -> Result<Inventory> {
         }
         result.insert(rel, stamp);
         if result.len() + queue.len() > 1_000_000 {
-            return Err(rule("迁移目录文件数量超过上限"));
+            return Err(rule(ui_text!("errors.tooManyFilesToTransfer")));
         }
     }
     Ok(result)
@@ -969,8 +1021,8 @@ fn verify(
 ) -> Result<()> {
     if snapshot(root, relative, cancel)? != *expected {
         return Err(rule(&format!(
-            "文件已改变，请重新检查：{}",
-            display(&root.path().join(relative))
+            ui_text!("errors.fileChangedRecheck"),
+            path = display(&root.path().join(relative))
         )));
     }
     Ok(())

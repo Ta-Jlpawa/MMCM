@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { onMount, tick } from "svelte";
   import { finishPageMotion } from "../components/motion";
   let { items }: { items: { text: string; kind: string }[] } = $props();
@@ -72,7 +73,7 @@
       class="mod-tag tag-more"
       aria-controls={id}
       aria-expanded={opened}
-      aria-label={`另有 ${items.length - visible} 个标签，查看全部标签`}
+      aria-label={tr("common.moreTagsShowAllTags", { count: items.length - visible })}
       onclick={toggle}>+{items.length - visible}</button
     >{/if}
   <span class="tag-ruler" aria-hidden="true" bind:this={ruler}
@@ -90,7 +91,7 @@
   bind:this={popup}
   onbeforetoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
 >
-  <span class="tag-popup-title">全部标签</span>
+  <span class="tag-popup-title">{tr("common.allTags")}</span>
   {#each items as item}<span class={`mod-tag tag-${item.kind}`}
       >{item.text}</span
     >{/each}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import type { Selection } from "../components/selection.svelte";
   import FileChoice from "../components/FileChoice.svelte";
   import { rearrange } from "../components/motion";
@@ -61,7 +62,7 @@
   });
   function bulk(enabled: boolean) {
     selection.start({
-      label: enabled ? "批量启用" : "批量禁用",
+      label: enabled ? tr("groups.enableMods") : tr("groups.disableMods"),
       page: () => members.map(({ entry }) => entry.fileId),
       apply: ids => onbulk(enabled, ids),
     });
@@ -70,16 +71,16 @@
 
 <div class="editor-panel">
   <details class="instance-information" open={!editor.draft.id}>
-    <summary>Mod 组信息</summary>
+    <summary>{tr("groups.modGroupDetails")}</summary>
     <div class="form-grid">
-      <label>组名称<input bind:value={editor.draft.name} /> </label>
+      <label>{tr("groups.groupName")}<input bind:value={editor.draft.name} /> </label>
       <Dropdown
-        label="加载器"
+        label={tr("common.loader")}
         bind:value={editor.draft.loader}
         options={groupLoaders}
       />
       <MinecraftVersionSelect bind:value={editor.draft.minecraftVersion} />
-      <label>备注<input bind:value={editor.draft.note} /> </label>
+      <label>{tr("groups.notes")}<input bind:value={editor.draft.note} /> </label>
     </div>
   </details>
   <div class="toolbar">
@@ -88,24 +89,24 @@
       disabled={busy ||
         !editor.draft.name.trim() ||
         (!editor.draft.id && !groupReady(editor.draft))}
-      onclick={onsave}>保存组</button
+      onclick={onsave}>{tr("groups.saveGroup")}</button
     >
-    <button disabled={busy || !groupId} onclick={onapply}>应用组</button>
-    <button disabled={busy || !currentGroup} onclick={oncopy}>复制组</button>
+    <button disabled={busy || !groupId} onclick={onapply}>{tr("common.applyGroup")}</button>
+    <button disabled={busy || !currentGroup} onclick={oncopy}>{tr("common.copyGroup")}</button>
     <button disabled={busy || !currentGroup} onclick={onexport}
-      >导出为整合包</button
+      >{tr("groups.exportModpack")}</button
     >
-    <button disabled={busy || !currentGroup} onclick={ondelete}>删除组</button>
-    <button disabled={busy} onclick={onmembers}>修改组内模组</button>
+    <button disabled={busy || !currentGroup} onclick={ondelete}>{tr("common.deleteGroup")}</button>
+    <button disabled={busy} onclick={onmembers}>{tr("groups.editMembers")}</button>
   </div>
   <div class="selection-bar">
     {#if !selection.operation}
-      <button disabled={busy || !members.length} onclick={() => bulk(true)}>批量启用</button>
-      <button disabled={busy || !members.length} onclick={() => bulk(false)}>批量禁用</button>
+      <button disabled={busy || !members.length} onclick={() => bulk(true)}>{tr("groups.enableMods")}</button>
+      <button disabled={busy || !members.length} onclick={() => bulk(false)}>{tr("groups.disableMods")}</button>
     {/if}
     <span class="spacer"></span>
     <Dropdown
-      label="组内排序"
+      label={tr("groups.sortBy")}
       inline
       bind:value={editor.sort}
       options={modSortOptions}
@@ -120,18 +121,18 @@
         {#if f}<ModFileInfo file={f} {tags} /><ModVersions
             file={f}
           />{:else}<span class="grow"
-            ><strong>引用不存在</strong><small>{e.fileId}</small></span
+            ><strong>{tr("groups.missingReference")}</strong><small>{e.fileId}</small></span
           >{/if}
-        <span class="badge">{e.enabled ? "启用" : "禁用"}</span>
+        <span class="badge">{e.enabled ? tr("common.enabled") : tr("common.disabled")}</span>
         {#if !f || f.missing}
-          <span class="badge warning-text">失效</span>
+          <span class="badge warning-text">{tr("common.missing")}</span>
           <button disabled={busy || !!selection.operation || !groupId} onclick={() => onrepair(e.fileId)}
-            >修复</button
+            >{tr("common.repair")}</button
           >
         {/if}
       </div>
     {/each}{#if !editor.draft.entries.length}
-      <p class="empty">空组可以保存。空组完整切换会移除实例内的受管理模组。</p>
+      <p class="empty">{tr("groups.youCanSaveAnEmptyGroup")}</p>
     {/if}
   </div>
 </div>

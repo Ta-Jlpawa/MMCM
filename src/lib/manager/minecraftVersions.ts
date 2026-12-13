@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { writable } from "svelte/store";
 import bundled from "./minecraft-versions.json";
 
@@ -15,7 +16,7 @@ function parseVersions(value: unknown): MinecraftVersion[] {
     !value.versions.length ||
     value.versions.length > 10000
   )
-    throw Error("官方版本列表格式无效");
+    throw Error(tr("settings.invalidVersionListFormat"));
   const versions: MinecraftVersion[] = [];
   const ids = new Set<string>();
   for (const item of value.versions) {
@@ -27,7 +28,7 @@ function parseVersions(value: unknown): MinecraftVersion[] {
       /[\x00-\x1f]/.test(item.id) ||
       !["release", "snapshot", "old_beta", "old_alpha"].includes(item.type)
     )
-      throw Error("官方版本条目无效");
+      throw Error(tr("settings.invalidVersionEntry"));
     if (!ids.has(item.id)) {
       ids.add(item.id);
       versions.push({ id: item.id, type: item.type });
@@ -37,21 +38,22 @@ function parseVersions(value: unknown): MinecraftVersion[] {
 }
 let initial = parseVersions(bundled);
 let checkedAt = 0;
-let source = "内置官方版本列表";
+import type { TranslationKey } from "../i18n/types";
+let source: TranslationKey = "settings.builtInVersionList";
 try {
   const saved = localStorage.getItem(cacheKey);
   if (saved && saved.length <= limit) {
     const cached = JSON.parse(saved);
     initial = parseVersions(cached);
     if (typeof cached.checkedAt === "number") checkedAt = cached.checkedAt;
-    source = "已缓存官方版本列表";
+    source = "settings.cachedVersionList";
   }
 } catch {
   /* 损坏缓存使用随程序附带的官方快照。 */
 }
 
 export const minecraftVersions = writable(initial);
-export const versionListStatus = writable(source);
+export const versionListStatus = writable<TranslationKey>(source);
 export const versionsLoading = writable(false);
 const developmentKey = "mmcm.minecraft.show-development";
 export const versionPreferencesError = writable("");
@@ -71,7 +73,7 @@ export function setShowDevelopmentVersions(enabled: boolean) {
     return true;
   } catch {
     versionPreferencesError.set(
-      "版本显示设置已应用，但无法保存，下次启动可能恢复默认。",
+      tr("settings.versionPreferencesAppliedButCouldNot"),
     );
     return false;
   }
@@ -99,7 +101,7 @@ export function updateMinecraftVersions(force = false): Promise<void> {
         cache: "no-cache",
         signal: controller.signal,
       });
-      if (!response.ok || !response.body) throw Error("版本列表不可用");
+      if (!response.ok || !response.body) throw Error(tr("settings.versionListUnavailable"));
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let text = "",
@@ -110,21 +112,21 @@ export function updateMinecraftVersions(force = false): Promise<void> {
         size += chunk.value.byteLength;
         if (size > limit) {
           await reader.cancel();
-          throw Error("版本列表过大");
+          throw Error(tr("settings.versionListTooLarge"));
         }
         text += decoder.decode(chunk.value, { stream: true });
       }
       const versions = parseVersions(JSON.parse(text + decoder.decode()));
       minecraftVersions.set(versions);
       checkedAt = Date.now();
-      versionListStatus.set("官方版本列表已更新");
+      versionListStatus.set("settings.versionListUpdated");
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ versions, checkedAt }));
       } catch {
-        versionListStatus.set("官方版本列表已更新，本次未能保存缓存");
+        versionListStatus.set("settings.versionListUpdatedButTheCache");
       }
     } catch {
-      versionListStatus.set("暂时无法更新，继续使用本地官方版本列表");
+      versionListStatus.set("settings.updateUnavailableUsingTheLocalVersion");
     } finally {
       clearTimeout(timeout);
       versionsLoading.set(false);

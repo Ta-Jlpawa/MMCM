@@ -1,3 +1,5 @@
+include!(concat!(env!("OUT_DIR"), "/ui_text.rs"));
+
 pub mod adapters;
 pub mod application;
 pub mod domain;

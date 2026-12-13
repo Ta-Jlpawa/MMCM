@@ -161,7 +161,10 @@ impl ModFileExecutor {
         self.deleting_instances.load(Ordering::SeqCst) > 0
     }
     pub(super) fn register(&self, plan: Plan) -> Result<()> {
-        let mut plans = self.plans.lock().map_err(|_| rule("计划状态锁不可用"))?;
+        let mut plans = self
+            .plans
+            .lock()
+            .map_err(|_| rule(ui_text!("errors.planLockUnavailable")))?;
         plans.retain(|_, p| p.created.elapsed().as_secs() < 300);
         if plans.len() >= 32 {
             plans.clear();
@@ -172,7 +175,7 @@ impl ModFileExecutor {
     pub(super) fn discard(&self, id: &str) -> Result<()> {
         self.plans
             .lock()
-            .map_err(|_| rule("计划状态锁不可用"))?
+            .map_err(|_| rule(ui_text!("errors.planLockUnavailable")))?
             .remove(id);
         Ok(())
     }
@@ -188,10 +191,13 @@ impl ModFileExecutor {
         let mut plan = self
             .plans
             .lock()
-            .map_err(|_| rule("任务锁不可用"))?
+            .map_err(|_| rule(ui_text!("errors.taskLockUnavailable")))?
             .remove(id)
             .ok_or_else(|| {
-                LibraryError::Rejected(CommandError::new("stalePlan", "预览已失效，请重新生成"))
+                LibraryError::Rejected(CommandError::new(
+                    "stalePlan",
+                    ui_text!("errors.previewExpiredGenerateANewPreview"),
+                ))
             })?;
         if plan.created.elapsed().as_secs() > 300
             || library.load()?.revision != plan.base_revision
@@ -202,22 +208,25 @@ impl ModFileExecutor {
         {
             return Err(LibraryError::Rejected(CommandError::new(
                 "stalePlan",
-                "记录已变化，请重新预览",
+                ui_text!("errors.recordChangedPreviewAgain"),
             )));
         }
         if !plan.preview.blockers.is_empty() {
-            return Err(rule("必须先处理文件冲突、重复 ID 或失效引用"));
+            return Err(rule(ui_text!(
+                "errors.resolveFileConflictsDuplicateIDsOrMissing"
+            )));
         }
         if plan.preview.no_change {
             return Ok(LibraryOutcome {
+                ui: None,
                 scope: ChangeScope::default(),
                 success: true,
-                message: "已一致".into(),
+                message: ui_text!("backend.alreadyUpToDate").into(),
                 residual_directory: None,
             });
         }
         if !plan.preview.compatibility.is_empty() && !force_compatibility {
-            return Err(rule("兼容性问题尚未明确确认"));
+            return Err(rule(ui_text!("errors.confirmCompatibilityIssuesFirst")));
         }
         if let Some(deletion) = plan.instance_deletion.take() {
             self.deleting_instances.fetch_add(1, Ordering::SeqCst);
@@ -230,7 +239,7 @@ impl ModFileExecutor {
         for (root, identity) in &plan.roots {
             let guard = platform::directory_guard(root)?;
             if platform::identity(&guard)? != *identity {
-                return Err(rule("目录已经变化，请重新预览"));
+                return Err(rule(ui_text!("errors.folderChangedPreviewAgain")));
             }
             guards.push(guard);
             identities.insert(identity.clone());
@@ -252,7 +261,7 @@ impl ModFileExecutor {
             if current_hash(path)? != *expected {
                 return Err(LibraryError::Rejected(CommandError::new(
                     "sourceChanged",
-                    "预览后文件已变化，请重新预览",
+                    ui_text!("errors.fileChangedPreviewAgain"),
                 )));
             }
         }
@@ -260,21 +269,21 @@ impl ModFileExecutor {
             if inventory_stamp(instance)? != *expected {
                 return Err(LibraryError::Rejected(CommandError::new(
                     "sourceChanged",
-                    "实例清单已改变，请重新预览",
+                    ui_text!("errors.instanceContentsChangedPreviewAgain"),
                 )));
             }
         }
         for c in &plan.changes {
             if current_hash(&c.path)? != c.before {
-                return Err(rule("预览后目标已变化"));
+                return Err(rule(ui_text!("errors.targetChangedSincePreview")));
             }
             if let Some(source) = &c.source
                 && current_hash(source)? != c.after
             {
-                return Err(rule("来源文件已变化"));
+                return Err(rule(ui_text!("errors.sourceFileChanged")));
             }
             if c.before.is_some() && fs::metadata(&c.path)?.permissions().readonly() {
-                return Err(rule("目标文件为只读，未执行修改"));
+                return Err(rule(ui_text!("errors.readOnlyTargetNoChangesMade")));
             }
         }
         // 同时保留本次原件和候选的预算；失败回退材料不占用永久快照目录。
@@ -290,23 +299,27 @@ impl ModFileExecutor {
                 let mut parent = c
                     .path
                     .parent()
-                    .ok_or_else(|| rule("目标路径无效"))?
+                    .ok_or_else(|| rule(ui_text!("errors.invalidTargetPath")))?
                     .to_owned();
                 while !parent.exists() {
                     parent = parent
                         .parent()
-                        .ok_or_else(|| rule("目标父目录不存在"))?
+                        .ok_or_else(|| rule(ui_text!("errors.targetParentFolderNotFound")))?
                         .to_owned();
                 }
                 *target_bytes.entry(parent).or_default() += bytes;
             }
         }
         if platform::available_space(library.paths.data_root())? < staging_bytes + 1024 * 1024 {
-            return Err(rule("程序数据目录空间不足，未执行修改"));
+            return Err(rule(ui_text!(
+                "errors.insufficientAppDataSpaceNoChangesMade"
+            )));
         }
         for (directory, bytes) in target_bytes {
             if platform::available_space(&directory)? < bytes + 1024 * 1024 {
-                return Err(rule("目标目录空间不足，未执行修改"));
+                return Err(rule(ui_text!(
+                    "errors.insufficientTargetSpaceNoChangesMade"
+                )));
             }
         }
         let temporary = library
@@ -330,7 +343,7 @@ impl ModFileExecutor {
                 if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
                     return Err(LibraryError::Rejected(CommandError::new(
                         "cancelled",
-                        "操作已取消",
+                        ui_text!("errors.operationCancelled"),
                     )));
                 }
                 if c.before.is_some() {
@@ -356,14 +369,16 @@ impl ModFileExecutor {
                 if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
                     return Err(LibraryError::Rejected(CommandError::new(
                         "cancelled",
-                        "操作已取消",
+                        ui_text!("errors.operationCancelled"),
                     )));
                 }
                 if fail_after == Some(n) {
                     return Err(rule("测试注入：已提交前序文件后执行失败"));
                 }
                 if hash_if_exists(&c.path)? != c.before {
-                    return Err(rule("执行前目标已被外部改变"));
+                    return Err(rule(ui_text!(
+                        "errors.targetChangedExternallyBeforeExecution"
+                    )));
                 }
                 attempted.push(n);
                 install(
@@ -375,13 +390,13 @@ impl ModFileExecutor {
                     },
                 )?;
                 if hash_if_exists(&c.path)? != c.after {
-                    return Err(rule("写入结果校验失败"));
+                    return Err(rule(ui_text!("errors.writeVerificationFailed")));
                 }
             }
             if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
                 return Err(LibraryError::Rejected(CommandError::new(
                     "cancelled",
-                    "操作已取消",
+                    ui_text!("errors.operationCancelled"),
                 )));
             }
             for record in plan
@@ -408,7 +423,7 @@ impl ModFileExecutor {
                         return Ok(());
                     }
                     if actual != c.after {
-                        return Err(rule("回退前文件已被外部修改"));
+                        return Err(rule(ui_text!("errors.fileChangedExternallyBeforeRollback")));
                     }
                     install(
                         &c.path,
@@ -431,14 +446,16 @@ impl ModFileExecutor {
                     format!("{error}\n{}", residual.join("\n")),
                 )?;
                 return Ok(LibraryOutcome {
+                    ui: None,
                     scope: ChangeScope {
                         conservative: true,
                         ..Default::default()
                     },
                     success: false,
                     message: format!(
-                        "执行失败，部分文件未能回退：{error}\n{}",
-                        residual.join("\n")
+                        ui_text!("errors.operationFailedSomeFilesCouldNotBe"),
+                        error = error,
+                        details = residual.join("\n")
                     ),
                     residual_directory: Some(display(&temporary)),
                 });
@@ -449,12 +466,13 @@ impl ModFileExecutor {
                 let _ = fs::remove_dir(directory);
             }
             return Ok(LibraryOutcome {
+                ui: None,
                 scope: ChangeScope {
                     conservative: true,
                     ..Default::default()
                 },
                 success: false,
-                message: format!("操作失败，本次修改已回退：{error}"),
+                message: format!(ui_text!("errors.operationRolledBack"), error = error),
                 residual_directory: None,
             });
         }
@@ -471,16 +489,21 @@ impl ModFileExecutor {
         drop(temporary_guard);
         if let Err(error) = fs::remove_dir_all(&temporary) {
             return Ok(LibraryOutcome {
+                ui: None,
                 scope: plan.scope.clone(),
                 success: true,
-                message: format!("已完成；临时材料清理失败：{error}，请手动清理所示目录"),
+                message: format!(
+                    ui_text!("errors.completedCleanupFailedRemoveTheIndicatedFolder"),
+                    error = error
+                ),
                 residual_directory: Some(display(&temporary)),
             });
         }
         Ok(LibraryOutcome {
+            ui: None,
             scope: plan.scope.clone(),
             success: true,
-            message: "已完成；未保留历史恢复数据".into(),
+            message: ui_text!("backend.completedWithoutHistory").into(),
             residual_directory: None,
         })
     }

@@ -2,6 +2,7 @@
   import Dropdown from "./Dropdown.svelte";
 
   type Action = {
+    id: string;
     label: string;
     run: () => void;
     disabled?: boolean;
@@ -12,8 +13,8 @@
     items: Action[];
     disabled?: boolean;
   } = $props();
-  const options = $derived(items.map(({ label, disabled, danger }) => ({
-    value: label, label, disabled, danger,
+  const options = $derived(items.map(({ id, label, disabled, danger }) => ({
+    value: id, label, disabled, danger,
   })));
 </script>
 
@@ -25,5 +26,5 @@
   {disabled}
   value=""
   placeholder={label}
-  onaction={(value) => items.find(item => item.label === value)?.run()}
+  onaction={(value) => items.find(item => item.id === value)?.run()}
 />

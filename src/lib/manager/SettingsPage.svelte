@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { format as localeFormat, tr, languages, languageChoice, changingLanguage, setLanguage } from "../i18n";
   import { untrack } from "svelte";
   import Modal from "../components/Modal.svelte";
   import Dropdown from "../components/Dropdown.svelte";
@@ -18,28 +19,28 @@
     key: ModpackImportToggle;
     label: string;
     help: string;
-  }[] = [
+  }[] = $derived([
     {
       key: "segmentedDownloads",
-      label: "大文件分段下载",
-      help: "1 MiB 及以上的模组可分段下载。程序按文件大小和空闲连接自动分段，每个模组最多使用 4 个连接。",
+      label: tr("settings.segmentedDownloads"),
+      help: tr("settings.modsOfAtLeast1MiB"),
     },
     {
       key: "autoInstallMinecraft",
-      label: "自动安装Minecraft本体",
-      help: "自动安装整合包指定的游戏本体、运行库和资源。关闭后仅复用已有文件，仍导入模组和配置，缺少的环境需要自行补装。",
+      label: tr("settings.installMinecraftAutomatically"),
+      help: tr("settings.installTheRequiredGameLibrariesAnd"),
     },
     {
       key: "autoInstallLoader",
-      label: "自动安装加载器",
-      help: "自动安装整合包指定的精确加载器。关闭后不安装加载器；若安装器所需本体或 Java 不可用，也会跳过安装并提示自行补装。",
+      label: tr("settings.installLoaderAutomatically"),
+      help: tr("settings.installTheExactLoaderVersionRequired"),
     },
     {
       key: "autoDownloadJava",
-      label: "自动下载Java版本",
-      help: "缺少合适的本机 Java 时，提供受管版本下载确认。默认关闭；关闭后不会查询或下载 Java 发行物。设置在下一次导入时生效。",
+      label: tr("settings.downloadJavaAutomatically"),
+      help: tr("settings.promptToDownloadAManagedJava"),
     },
-  ];
+  ]);
   import { manager } from "./api";
   import { formatError } from "./errors";
   import type { LibraryIntent } from "../generated/Library";
@@ -57,11 +58,11 @@
     resetAllSettings,
   } from "./appearance";
   import type { ColorMode } from "./appearance";
-  const colorModes: { value: ColorMode; label: string }[] = [
-    { value: "system", label: "跟随系统" },
-    { value: "light", label: "浅色" },
-    { value: "dark", label: "深色" },
-  ];
+  const colorModes: { value: ColorMode; label: string }[] = $derived([
+    { value: "system", label: tr("settings.system") },
+    { value: "light", label: tr("settings.light") },
+    { value: "dark", label: tr("settings.dark") },
+  ]);
   import {
     showDevelopmentVersions,
     setShowDevelopmentVersions,
@@ -81,7 +82,7 @@
     libraryPath: string;
     residuals: string[];
     propose: (intent: LibraryIntent) => Promise<void>;
-    onmessage: (message: string) => void;
+    onmessage: (message: () => string) => void;
   } = $props();
   let newLibraryPath = $state(untrack(() => libraryPath)),
     resetSettingsOpen = $state(false),
@@ -111,7 +112,7 @@
     await perform(async () => {
       if (await resetAllSettings()) {
         resetSettingsOpen = false;
-        onmessage("已恢复全部默认设置。");
+        onmessage(() => tr("settings.allDefaultsRestored"));
       }
     });
   }
@@ -123,13 +124,22 @@
     class="settings-card settings-appearance"
     aria-labelledby="personalization-heading"
   >
-    <h2 id="personalization-heading">个性化</h2>
+    <h2 id="personalization-heading">{tr("settings.personalization")}</h2>
+    <div class="appearance-setting">
+      <Dropdown inline testId="language" label={tr("settings.language")}
+        value={$languageChoice} disabled={$changingLanguage}
+        options={[{value: "system", label: tr("settings.followSystem")},
+          ...Object.entries($languages).map(([value, label]) => ({value, label}))]}
+        onchange={setLanguage} />
+      <ResetSettingButton label={tr("settings.language")} disabled={$changingLanguage || $languageChoice === "system"}
+        onreset={resettableSettings.language} />
+    </div>
     <div class="theme-heading">
-      <span>界面主题</span>
-      <strong>默认主题</strong>
+      <span>{tr("settings.theme")}</span>
+      <strong>{tr("settings.default")}</strong>
     </div>
     <fieldset class="theme-options">
-      <legend>显示模式</legend>
+      <legend>{tr("settings.appearance")}</legend>
       {#each colorModes as option (option.value)}
         <label class="theme-option">
           <input
@@ -150,10 +160,10 @@
     </fieldset>
     <div class="appearance-setting">
       <div class="setting-label">
-        <strong id="glass-label">毛玻璃效果</strong>
+        <strong id="glass-label">{tr("settings.acrylic")}</strong>
         <InfoHint
-          label="毛玻璃效果"
-          text="侧栏采用更厚重的磨砂背景，内容区更加通透。关闭后使用普通背景。"
+          label={tr("settings.acrylic")}
+          text={tr("settings.useADenserFrostedSidebarAnd")}
           descriptionId="glass-description"
         />
       </div>
@@ -169,13 +179,13 @@
     </div>
     <div class="opacity-setting">
       <div class="setting-heading">
-        <label for="background-opacity">背景不透明度</label><InfoHint
-          label="背景不透明度"
-          text="仅在毛玻璃开启时生效；数值越大，背景越不透明。"
+        <label for="background-opacity">{tr("settings.backgroundOpacity")}</label><InfoHint
+          label={tr("settings.backgroundOpacity")}
+          text={tr("settings.availableWithAcrylicEnabledHigherValues")}
           descriptionId="opacity-help"
-        /><output for="background-opacity">{$backgroundOpacity}%</output
+        /><output for="background-opacity">{localeFormat().percent.format($backgroundOpacity / 100)}</output
         ><ResetSettingButton
-          label="背景不透明度"
+          label={tr("settings.backgroundOpacity")}
           disabled={$appearanceBusy ||
             $backgroundOpacity === appearanceDefaults.backgroundOpacity}
           onreset={resettableSettings.backgroundOpacity}
@@ -199,14 +209,14 @@
       </p>{/if}
   </section>
   <section class="settings-card">
-    <h2>整合包导入</h2>
+    <h2>{tr("common.modpackImport")}</h2>
     <div class="appearance-setting">
       <div class="setting-label">
-        <strong>下载并发数</strong>
-        <InfoHint label="下载并发数" text="导入时同时下载的请求数，文件和分段共用名额。默认 12，可设为 1 至 32，下次导入生效。" />
+        <strong>{tr("settings.concurrentDownloads")}</strong>
+        <InfoHint label={tr("settings.concurrentDownloads")} text={tr("settings.concurrentRequestsSharedByFilesAnd")} />
       </div>
       <Dropdown
-        label="下载并发数"
+        label={tr("settings.concurrentDownloads")}
         hideLabel
         inline
         bind:value={() => String($modpackImportSettings.downloadConcurrency), setModpackDownloadConcurrency}
@@ -242,7 +252,7 @@
       </p>{/if}
   </section>
   <section class="settings-card">
-    <h2>MC 版本列表</h2>
+    <h2>{tr("settings.minecraftVersions")}</h2>
     <div class="setting-label">
       <label class="check"
         ><input
@@ -251,10 +261,10 @@
           checked={$showDevelopmentVersions}
           onchange={(event) =>
             setShowDevelopmentVersions(event.currentTarget.checked)}
-        />显示快照及历史测试版</label
+        />{tr("settings.showSnapshotsAndHistoricalBuilds")}</label
       ><InfoHint
-        label="显示快照及历史测试版"
-        text="适用于所有 MC 版本选择和模组库筛选。默认仅显示正式版，当前已选版本始终保留。"
+        label={tr("settings.showSnapshotsAndHistoricalBuilds")}
+        text={tr("settings.appliesToVersionMenusAndLibrary")}
         descriptionId="development-versions-help"
       />
     </div>
@@ -262,25 +272,25 @@
       <button
         disabled={$versionsLoading}
         onclick={() => updateMinecraftVersions(true)}
-        >{$versionsLoading ? "正在更新…" : "更新官方版本列表"}</button
-      ><span role="status">{$versionListStatus}</span>
+        >{$versionsLoading ? tr("settings.updating") : tr("settings.updateVersionList")}</button
+      ><span role="status">{tr($versionListStatus)}</span>
     </div>
     {#if $versionPreferencesError}<p class="appearance-error" role="status">
         {$versionPreferencesError}
       </p>{/if}
   </section>
   <section class="settings-card settings-platform">
-    <h2>模组平台设置</h2>
+    <h2>{tr("common.modPlatforms")}</h2>
     <PlatformSettings />
   </section>
   <section class="settings-card">
-    <h2>模组库位置</h2>
+    <h2>{tr("settings.libraryLocation")}</h2>
     <div class="directory-setting">
       <div class="setting-label">
-        <label for="library-directory">独立模组库目录</label>
+        <label for="library-directory">{tr("settings.modLibraryFolder")}</label>
         <InfoHint
-          label="独立模组库目录"
-          text="默认位于程序目录内。切换位置会复制现有库文件，旧位置由你单独管理。"
+          label={tr("settings.modLibraryFolder")}
+          text={tr("settings.defaultsToTheAppFolderMoving")}
           descriptionId="library-directory-help"
         />
       </div>
@@ -291,36 +301,35 @@
       />
     </div>
     <div class="toolbar">
-      <button disabled={busy} onclick={() => pickDirectory()}>选择目录</button>
+      <button disabled={busy} onclick={() => pickDirectory()}>{tr("settings.chooseFolder")}</button>
       <button
         class="primary"
         disabled={busy || !newLibraryPath.trim()}
         onclick={() => propose({ kind: "libraryRoot", path: newLibraryPath })}
-        >预览切换位置</button
+        >{tr("settings.previewMove")}</button
       >
       <button
         onclick={() =>
           perform(async () => {
             await manager.open(null);
-          })}>打开模组库</button
+          })}>{tr("settings.openLibrary")}</button
       >
     </div>
   </section>
   <section class="settings-card">
-    <h2>恢复设置</h2>
+    <h2>{tr("settings.resetSettings")}</h2>
     <div>
       <button
-        disabled={busy || $appearanceBusy}
-        onclick={() => (resetSettingsOpen = true)}>恢复全部默认设置</button
+        disabled={busy || $appearanceBusy || $changingLanguage}
+        onclick={() => (resetSettingsOpen = true)}>{tr("settings.restoreAllDefaults")}</button
       >
     </div>
   </section>
   {#if residuals.length}
     <section class="settings-card">
-      <h2>执行残留材料</h2>
+      <h2>{tr("settings.leftoverFiles")}</h2>
       <p>
-        这些目录可能包含失败或中断操作的回退材料。请核对其中 pending.json /
-        failure.txt 和实际文件后处理。
+        {tr("settings.theseFoldersMayContainRollbackData")}
       </p>
       {#each residuals as path}
         <p class="mono">{path}</p>
@@ -330,16 +339,15 @@
 </div>
 <Modal
   bind:open={resetSettingsOpen}
-  title="恢复全部默认设置"
+  title={tr("settings.restoreAllDefaults")}
   busy={busy || $appearanceBusy}
   windowTitlebar={settingsBar}
 >
   <p>
-    显示模式将恢复为跟随系统，毛玻璃将开启，背景不透明度将恢复为 {appearanceDefaults.backgroundOpacity}%。整合包导入、MC
-    版本列表和下载源也将恢复默认。
+    {tr("settings.languageAndAppearanceWillFollowThe", { opacity: localeFormat().percent.format(appearanceDefaults.backgroundOpacity / 100) })}
   </p>
   <p>
-    模组库位置、游戏目录、实例路径、API Key 以及模组和 Mod 组数据均保持不变。
+    {tr("settings.yourLibraryLocationGameFoldersInstance")}
   </p>
   {#if $versionPreferencesError}<p class="appearance-error" role="status">
       {$versionPreferencesError}
@@ -349,13 +357,13 @@
     </p>{/if}
   <div class="dialog-actions">
     <button
-      disabled={busy || $appearanceBusy}
-      onclick={() => (resetSettingsOpen = false)}>取消</button
+      disabled={busy || $appearanceBusy || $changingLanguage}
+      onclick={() => (resetSettingsOpen = false)}>{tr("common.cancel")}</button
     ><button
       class="primary"
-      disabled={busy || $appearanceBusy}
-      onclick={restoreSettings}>确认恢复</button
+      disabled={busy || $appearanceBusy || $changingLanguage}
+      onclick={restoreSettings}>{tr("settings.reset")}</button
     >
   </div>
 </Modal>
-{#snippet settingsBar()}<TitleBar section="设置" />{/snippet}
+{#snippet settingsBar()}<TitleBar section={tr("navigation.settings")} />{/snippet}

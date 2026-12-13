@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import { rearrange, reveal } from "./motion";
   import { toasts, dismissToast } from "./toasts";
 
@@ -31,8 +32,8 @@
       transition:reveal={{ y: 16 }}
       animate:rearrange
     >
-      <span>{toast.text}</span>
-      <button aria-label="关闭提示" onclick={() => dismissToast(toast.id)}
+      <span>{typeof toast.text === "function" ? toast.text() : toast.text}</span>
+      <button aria-label={tr("common.dismissNotification")} onclick={() => dismissToast(toast.id)}
         >×</button
       >
     </div>

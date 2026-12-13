@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr } from "../i18n";
   import { onMount, onDestroy } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen } from "@tauri-apps/api/event";
@@ -140,7 +142,7 @@
       const timer = setTimeout(() => {
           worker = new Worker(new URL("./configDiff.worker.ts", import.meta.url), { type: "module" });
           worker.onmessage = (e) => { lines = e.data.lines; diffCount = e.data.count; comparing = false; };
-          worker.onerror = () => { error = "无法计算差异，请重新打开差异面板"; comparing = false; };
+          worker.onerror = () => { error = tr("configEditor.couldNotCompareFilesReopenThe"); comparing = false; };
           worker.postMessage({ before, after, limit });
       }, 120);
       return () => { clearTimeout(timer); worker?.terminate(); };
@@ -280,29 +282,29 @@
 </script>
 <svelte:window onkeydown={keys}/>
 <div class="editor" class:collapsed>
-  <aside class="files" aria-label="配置文件">
+  <aside class="files" aria-label={tr("configEditor.configurationFiles")}>
     <div class="file-tools">
-      <button class="icon" bind:this={backButton} aria-label="返回实例详情" use:tooltip={"返回实例详情"} onclick={()=>requestExit()}>
+      <button class="icon" bind:this={backButton} aria-label={tr("configEditor.backToInstance")} use:tooltip={tr("configEditor.backToInstance")} onclick={()=>requestExit()}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11 4-6 6 6 6M5 10h12"/></svg>
       </button>
       {#if !collapsed}<strong use:tooltip={modName}>{modName}</strong>{/if}
-      <button class="icon" aria-label={collapsed?"展开文件栏":"收起文件栏"} aria-expanded={!collapsed}
-        use:tooltip={collapsed?"展开文件栏":"收起文件栏"} onclick={()=>collapsed=!collapsed}>
+      <button class="icon" aria-label={collapsed?tr("configEditor.expandFileSidebar"):tr("configEditor.collapseFileSidebar")} aria-expanded={!collapsed}
+        use:tooltip={collapsed?tr("configEditor.expandFileSidebar"):tr("configEditor.collapseFileSidebar")} onclick={()=>collapsed=!collapsed}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 3.5h15v13h-15zM7.5 4v12"/></svg>
       </button>
     </div>
     {#if !collapsed}
       <div class="file-filters">
         {#if modOptions.length>1}
-          <Dropdown label="模组" options={modOptions} disabled={busy} bind:value={()=>modId,(id)=>{if(id!==modId)guard(()=>begin(id));}}/>
+          <Dropdown label={tr("configEditor.mod")} options={modOptions} disabled={busy} bind:value={()=>modId,(id)=>{if(id!==modId)guard(()=>begin(id));}}/>
         {/if}
-        <input class="search" type="search" placeholder="搜索配置文件" aria-label="搜索配置文件" bind:value={search} oninput={()=>limit=80}/>
-        <label><input type="checkbox" checked={browse} onchange={e=>setBrowse(e.currentTarget.checked)}/>浏览全部配置</label>
+        <input class="search" type="search" placeholder={tr("configEditor.searchConfigurationFiles")} aria-label={tr("configEditor.searchConfigurationFiles")} bind:value={search} oninput={()=>limit=80}/>
+        <label><input type="checkbox" checked={browse} onchange={e=>setBrowse(e.currentTarget.checked)}/>{tr("configEditor.browseAllFiles")}</label>
       </div>
       <div class="file-list">
         {#each candidates.slice(0,limit) as entry (entry.id)}
           <button class="file-entry" class:current={selected?.id===entry.id} class:linked={browse && isAssociated(entry)}
-            aria-current={selected?.id===entry.id?"true":undefined} aria-label={entry.path+(entry.matched?"，自动关联":entry.linked?"，已关联":"")}
+            aria-current={selected?.id===entry.id?"true":undefined} aria-label={entry.matched ? tr("configEditor.linkedAutomatically", { path: entry.path }) : entry.linked ? tr("configEditor.linked", { path: entry.path }) : entry.path}
             use:tooltip={entry.path} data-tooltip-area disabled={busy}
             onclick={()=>{if(selected?.id!==entry.id)guard(()=>loadFile(entry));}}
             oncontextmenu={e=>{e.preventDefault();void toggleLinked(entry);}}
@@ -310,57 +312,57 @@
             {filename(entry)}
           </button>
         {/each}
-        {#if candidates.length>limit}<button onclick={()=>limit+=80}>显示更多文件</button>{/if}
-        {#if !busy&&!candidates.length}<p class="muted">{search?"没有匹配的文件":browse?"未找到配置文件":"未找到匹配配置，可浏览全部配置"}</p>{/if}
+        {#if candidates.length>limit}<button onclick={()=>limit+=80}>{tr("configEditor.showMoreFiles")}</button>{/if}
+        {#if !busy&&!candidates.length}<p class="muted">{search?tr("configEditor.noMatchingFiles"):browse?tr("configEditor.noConfigurationFilesFound"):tr("configEditor.noMatchesTryBrowsingAllFiles")}</p>{/if}
       </div>
     {/if}
     <footer>
-      <button class="primary save" disabled={busy||!dirty||!!invalid||conflict} aria-label="保存" use:tooltip={"保存（Ctrl+S）"} onclick={save}>
+      <button class="primary save" disabled={busy||!dirty||!!invalid||conflict} aria-label={tr("common.save")} use:tooltip={tr("configEditor.saveCtrlS")} onclick={save}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h11l3 3v11H3zM6 3v5h7V3M6 17v-6h8v6"/></svg>
-        {#if !collapsed}保存{/if}
+        {#if !collapsed}{tr("common.save")}{/if}
       </button>
     </footer>
   </aside>
   <div class="editor-right">
-    <nav class="modes" aria-label="编辑器模式">
+    <nav class="modes" aria-label={tr("configEditor.editorMode")}>
       {#if !doc || doc.format!=="text"}
-        <button disabled={!doc||busy} aria-pressed={mode==="visual"} onclick={visual}>可视化</button>
+        <button disabled={!doc||busy} aria-pressed={mode==="visual"} onclick={visual}>{tr("configEditor.visual")}</button>
       {/if}
-      <button disabled={!doc||busy||!!invalid} aria-pressed={mode==="text"} onclick={()=>mode="text"}>文本</button>
-      <button disabled={!doc||busy||!!invalid} aria-pressed={mode==="diff"} onclick={()=>{mode="diff";diffLimit=120;}}>逐行差异</button>
+      <button disabled={!doc||busy||!!invalid} aria-pressed={mode==="text"} onclick={()=>mode="text"}>{tr("configEditor.text")}</button>
+      <button disabled={!doc||busy||!!invalid} aria-pressed={mode==="diff"} onclick={()=>{mode="diff";diffLimit=120;}}>{tr("configEditor.lineDiff")}</button>
     </nav>
-    {#if selected}<div class="document-name"><span class="path" use:tooltip={selected.path}>{selected.path}</span>{#if dirty}<span aria-label="未保存">●</span>{/if}</div>{/if}
+    {#if selected}<div class="document-name"><span class="path" use:tooltip={selected.path}>{selected.path}</span>{#if dirty}<span aria-label={tr("configEditor.unsaved")}>●</span>{/if}</div>{/if}
     <article>
-      {#if listing?.shared}<p class="notice">非隔离实例共用此配置目录。</p>{/if}
-      {#if selected?.path.startsWith("defaultconfigs/")}<p class="notice">新世界默认模板</p>{/if}
-      {#if error}<p class="notice" role="alert">{error}</p>{/if}
-      {#if conflict}<div class="notice"><button disabled={busy} onclick={readDisk}>查看磁盘版本</button>
-        {#if disk}<pre>{disk.text}</pre><button onclick={rebase}>以此版本为基准，保留我的草稿</button><button onclick={()=>guard(()=>loadFile(selected!))}>重新载入磁盘版本</button>{/if}</div>{/if}
+      {#if listing?.shared}<p class="notice">{tr("configEditor.nonIsolatedInstancesShareThisConfiguration")}</p>{/if}
+      {#if selected?.path.startsWith("defaultconfigs/")}<p class="notice">{tr("configEditor.defaultTemplateForNewWorlds")}</p>{/if}
+      {#if error}<p class="notice" role="alert">{uiText(error)}</p>{/if}
+      {#if conflict}<div class="notice"><button disabled={busy} onclick={readDisk}>{tr("configEditor.viewDiskVersion")}</button>
+        {#if disk}<pre>{disk.text}</pre><button onclick={rebase}>{tr("configEditor.keepMyDraftAndUseThis")}</button><button onclick={()=>guard(()=>loadFile(selected!))}>{tr("configEditor.reloadFromDisk")}</button>{/if}</div>{/if}
       {#if invalid}<p role="alert">{invalid}</p>{/if}
       {#if doc&&selected}
         {#if mode==="diff"}
-          <section class="diff" aria-label="逐行差异">
-            {#if comparing}<p>正在比较…</p>{:else if !diffCount}<p>没有文本差异。</p>{:else}
-              {#each lines as row}<div class="diff-row" class:added={row.op==="+"}><span>{row.line}</span><b>{row.op}</b><code>{row.text.replace(/\r\n$|\n$|\r$/,"")}<small>{row.text.endsWith("\r\n")?" CRLF":row.text.endsWith("\n")?" LF":row.text.endsWith("\r")?" CR":" 无换行"}</small></code></div>{/each}
-              {#if diffCount>diffLimit}<button onclick={()=>diffLimit+=120}>显示更多差异</button>{/if}
+          <section class="diff" aria-label={tr("configEditor.lineDiff")}>
+            {#if comparing}<p>{tr("configEditor.comparing")}</p>{:else if !diffCount}<p>{tr("configEditor.noTextDifferences")}</p>{:else}
+              {#each lines as row}<div class="diff-row" class:added={row.op==="+"}><span>{row.line}</span><b>{row.op}</b><code>{row.text.replace(/\r\n$|\n$|\r$/,"")}<small>{row.text.endsWith("\r\n")?" CRLF":row.text.endsWith("\n")?" LF":row.text.endsWith("\r")?" CR":tr("configEditor.noNewline")}</small></code></div>{/each}
+              {#if diffCount>diffLimit}<button onclick={()=>diffLimit+=120}>{tr("configEditor.showMoreChanges")}</button>{/if}
             {/if}
           </section>
         {:else if mode==="visual"&&model}
           <fieldset disabled={busy}>{#key rev}<ConfigForm source={formSource} {model} format={doc.format} onedit={(text,issue)=>{invalid=issue;if(text!==null)draft=text;}}/>{/key}</fieldset>
         {:else}
-          {#if syntax}<p class="notice">{syntax}</p>{/if}
-          <textarea class="source" aria-label="配置原文" spellcheck="false" disabled={busy}
+          {#if syntax}<p class="notice">{uiText(syntax)}</p>{/if}
+          <textarea class="source" aria-label={tr("configEditor.configurationText")} spellcheck="false" disabled={busy}
             value={draft.slice(bom.length).replace(/\r\n?/g,"\n")}
             onkeydown={indentText}
             oninput={(e)=>draft=bom+textareaEdit(draft.slice(bom.length),e.currentTarget.value)}></textarea>
         {/if}
-      {:else}<p class="empty">{busy?"正在读取配置…":"请选择配置文件"}</p>{/if}
+      {:else}<p class="empty">{busy?tr("configEditor.readingConfiguration"):tr("configEditor.selectAConfigurationFile")}</p>{/if}
     </article>
   </div>
 </div>
-<Modal bind:open={pending} title="是否保存当前未保存的更改？" {busy}>
-  <div class="decision"><button class="primary" disabled={busy||!!invalid||conflict} onclick={()=>resolve("save")}>保存并继续</button>
-    <button disabled={busy} onclick={()=>resolve("discard")}>放弃修改</button><button disabled={busy} onclick={()=>resolve("stay")}>继续编辑</button></div>
+<Modal bind:open={pending} title={tr("configEditor.saveUnsavedChanges")} {busy}>
+  <div class="decision"><button class="primary" disabled={busy||!!invalid||conflict} onclick={()=>resolve("save")}>{tr("configEditor.saveAndContinue")}</button>
+    <button disabled={busy} onclick={()=>resolve("discard")}>{tr("configEditor.discardChanges")}</button><button disabled={busy} onclick={()=>resolve("stay")}>{tr("configEditor.keepEditing")}</button></div>
 </Modal>
 <style>
   .editor {display:grid;grid-template-columns:clamp(170px,20%,265px) minmax(0,1fr);height:100%;min-height:0;background:var(--surface);color:var(--ink)}

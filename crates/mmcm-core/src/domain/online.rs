@@ -1,3 +1,4 @@
+use super::UiMessage;
 use super::{InstanceEnvironment, LibraryOutcome, LibraryPreview, ModDeclaration};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -93,9 +94,9 @@ impl DownloadSource {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mcim => "MCIM 社区源",
-            Self::Modrinth => "Modrinth 官方",
-            Self::Curseforge => "CurseForge 官方",
+            Self::Mcim => ui_text!("backend.mcimCommunity"),
+            Self::Modrinth => ui_text!("backend.modrinthOfficial"),
+            Self::Curseforge => ui_text!("backend.curseforgeOfficial"),
         }
     }
 }
@@ -245,6 +246,9 @@ pub struct OnlineItem {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineTask {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub information_hashes: Vec<String>,
     pub id: String,
     pub revision: u32,
@@ -270,6 +274,9 @@ pub struct OnlineTask {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineProgress {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub id: String,
     pub revision: u32,
     pub state: super::OnlineState,

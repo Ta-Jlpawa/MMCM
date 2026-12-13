@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr, format } from "../i18n";
   import { onMount, onDestroy } from "svelte";
   import Modal from "../components/Modal.svelte";
   import TitleBar from "./TitleBar.svelte";
@@ -38,47 +40,46 @@
 <Modal
   windowTitlebar={recordBar}
   bind:open
-  title={`${instance?.name || "实例"} · 操作记录`}
+  title={tr("common.history", { name: instance?.name || tr("common.instance") })}
 >
   {#if error}<p class="banner error" role="alert">{error}</p>{/if}
-  {#if loading}<p class="muted">正在读取记录…</p>{/if}
-  <p class="muted">仅保留此实例最近一次成功操作的变化记录。</p>
+  {#if loading}<p class="muted">{tr("common.loadingHistory")}</p>{/if}
+  <p class="muted">{tr("common.onlyTheLastSuccessfulOperationFor")}</p>
   {#if instance}<p class="mono record-instance-path">
       {instance.directory}
     </p>{/if}
   {#if instance && record}
     {#if record.migration}
       <p>
-        {new Date(record.completedAt * 1000).toLocaleString()} · 设置与数据迁移 ·
-        {record.migration.mode === "move" ? "移动文件" : "复制文件"}
+        {tr("common.settingsAndDataTransfer", { date: format().date.format(record.completedAt * 1000), mode: record.migration.mode === "move" ? tr("common.moveFiles") : tr("common.copyFiles") })}
       </p>
-      <p class="mono record-instance-path">来源：{record.migration.source}</p>
-      <p class="mono record-instance-path">目标：{record.migration.target}</p>
-      <p>迁移内容：{record.migration.items.join("、")}</p>
+      <p class="mono record-instance-path">{tr("common.source", { name: record.migration.source })}</p>
+      <p class="mono record-instance-path">{tr("common.target", { path: record.migration.target })}</p>
+      <p>{tr("common.transferred", { items: format().list.format(record.migration.items.map(item => record?.messages?.[item] ? uiText(item,record.messages[item]) : item)) })}</p>
       {#if record.migration.replaced.length}<details>
-          <summary>替换 {record.migration.replaced.length} 项</summary
+          <summary>{tr("common.replacedItems", { count: record.migration.replaced.length })}</summary
           >{#each record.migration.replaced as path}<p
               class="mono record-instance-path"
             >
               {path}
             </p>{/each}
         </details>{/if}
-      {#each record.migration.skipped as note}<p class="muted">{note}</p>{/each}
+      {#each record.migration.skipped as note}<p class="muted">{uiText(note,record.messages?.[note])}</p>{/each}
     {:else}
       <details open>
         <summary
-          >{new Date(record.completedAt * 1000).toLocaleString()} · {record
-            .changes.length} 项文件变化</summary
+          >{tr("common.fileChanges", { date: format().date.format(record.completedAt * 1000), count: record
+            .changes.length })}</summary
         >
         {#each record.changes as change}<p class="mono">
             {change.before === null
-              ? "新增"
+              ? tr("common.added")
               : change.after === null
-                ? "移除"
-                : "替换"} · {change.path}
+                ? tr("common.removed")
+                : tr("common.replaced")} · {change.path}
           </p>{/each}
       </details>
     {/if}
-  {:else if !loading && !error}<p class="empty">此实例暂无成功操作记录</p>{/if}
+  {:else if !loading && !error}<p class="empty">{tr("common.noSuccessfulOperationsRecordedForThis")}</p>{/if}
 </Modal>
 {#snippet recordBar()}<TitleBar />{/snippet}

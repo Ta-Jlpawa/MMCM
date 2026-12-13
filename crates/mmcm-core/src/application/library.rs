@@ -101,6 +101,7 @@ impl LibraryService {
         Plan {
             scope: ChangeScope::default(),
             preview: LibraryPreview {
+                messages: Default::default(),
                 id: uid(),
                 changes: vec![],
                 notices: vec![],
@@ -186,7 +187,7 @@ impl LibraryService {
                         .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
             })
         {
-            return Err(rule("图标请求无效"));
+            return Err(rule(ui_text!("errors.invalidIconRequest")));
         }
         let index = FileIndex::open(self.paths.data_root());
         let mut result = BTreeMap::new();
@@ -235,7 +236,7 @@ impl LibraryService {
         Ok(result)
     }
     fn file_path(&self, state: &LibraryCatalog, id: &str) -> Result<PathBuf> {
-        uuid::Uuid::parse_str(id).map_err(|_| rule("库文件标识无效"))?;
+        uuid::Uuid::parse_str(id).map_err(|_| rule(ui_text!("errors.invalidLibraryFileID")))?;
         Ok(self.root(state).join(format!("{id}.jar")))
     }
     fn refresh(
@@ -299,7 +300,7 @@ impl LibraryService {
             .instances
             .iter()
             .find(|i| i.id == id)
-            .ok_or_else(|| rule("实例不存在"))?;
+            .ok_or_else(|| rule(ui_text!("errors.instanceNotFound")))?;
         self.scan_instance(instance, refresh)
     }
     fn scan_instance(
@@ -342,7 +343,7 @@ impl LibraryService {
     }
     pub fn minecraft_matches(&self, version: &str) -> Result<Vec<String>> {
         if version.is_empty() || version.len() > 128 || version.chars().any(char::is_control) {
-            return Err(rule("MC 版本无效"));
+            return Err(rule(ui_text!("errors.invalidMinecraftVersion")));
         }
         let online = OnlineStore::open(&self.paths).ok();
         let catalog = self.load()?;
@@ -388,7 +389,9 @@ impl LibraryService {
         };
         if mods && id.is_some() && !path.exists() {
             self.check_overlap(&state)?;
-            let parent = path.parent().ok_or_else(|| rule("mods 父目录不可用"))?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| rule(ui_text!("errors.modsParentFolderUnavailable")))?;
             let parent = GameDirectory::open(parent)?;
             let _guard = platform::directory_guard(parent.path())?;
             let _lock = platform::DirectoryMutex::acquire("Instance", &parent.identity)?;
@@ -482,9 +485,10 @@ impl LibraryService {
                         g.entries.retain(|e| e.file_id != id);
                     }
                     plan.next.files.retain(|f| f.id != id);
-                    plan.preview
-                        .changes
-                        .push(format!("从库删除 {}，实例副本不变", f.name));
+                    plan.preview.changes.push(format!(
+                        ui_text!("backend.removeFromTheLibraryKeepInstanceCopies"),
+                        name = f.name
+                    ));
                 }
             }
             LibraryIntent::ReplaceFile { id, path } => {
@@ -500,14 +504,14 @@ impl LibraryService {
                     .files
                     .iter_mut()
                     .find(|f| f.id == id)
-                    .ok_or_else(|| rule("文件不存在"))?;
+                    .ok_or_else(|| rule(ui_text!("errors.fileNotFound")))?;
                 f.sha256 = hash;
                 f.mods = mods;
                 f.issues = issues;
                 f.missing = false;
                 plan.preview.changes.push(format!(
-                    "替换库内 {}；所有组保留启用状态，实例不更新",
-                    old.name
+                    ui_text!("backend.replaceInTheLibraryKeepGroupEnablement"),
+                    name = old.name
                 ));
                 validate_groups(&plan.next, &mut plan.preview.blockers, false);
             }
@@ -519,13 +523,13 @@ impl LibraryService {
                 )?;
                 group.minecraft_version = group.minecraft_version.map(|v| v.trim().to_owned());
                 if group.note.len() > 4000 {
-                    return Err(rule("备注过长"));
+                    return Err(rule(ui_text!("errors.noteTooLong")));
                 }
                 if group.id.is_empty() {
                     group.id = uid();
                 }
                 if group.entries.len() > 10000 {
-                    return Err(rule("组内文件过多"));
+                    return Err(rule(ui_text!("errors.tooManyGroupFiles")));
                 }
                 for e in &group.entries {
                     find_file(&plan.next, &e.file_id)?;
@@ -537,17 +541,18 @@ impl LibraryService {
                 }
                 validate_group(&plan.next, &group, &mut plan.preview.blockers, false);
                 plan.preview.changes.push(format!(
-                    "保存 Mod 组 {}（{} 项），不修改实例",
-                    group.name,
-                    group.entries.len()
+                    ui_text!("backend.saveGroupItemsInstancesUnchanged"),
+                    name = group.name,
+                    count = group.entries.len()
                 ));
             }
             LibraryIntent::DeleteGroup { id } => {
                 let name = find_group(&plan.next, &id)?.name.clone();
                 plan.next.groups.retain(|g| g.id != id);
-                plan.preview
-                    .changes
-                    .push(format!("删除 Mod 组「{name}」的组记录，保留库文件与实例"));
+                plan.preview.changes.push(format!(
+                    ui_text!("backend.removeGroupKeepLibraryFilesAndInstances"),
+                    name = name
+                ));
             }
             LibraryIntent::CopyGroup { id, name } => {
                 validate_name(&name)?;
@@ -558,7 +563,7 @@ impl LibraryService {
                 plan.next.groups.push(g);
                 plan.preview
                     .changes
-                    .push("复制组，保留各文件启用状态".into());
+                    .push(ui_text!("backend.copyGroupAndKeepEnabledStates").into());
             }
             LibraryIntent::Repair {
                 old_id,
@@ -567,7 +572,9 @@ impl LibraryService {
             } => {
                 let f = find_file(&plan.next, &new_id)?;
                 if f.missing {
-                    return Err(rule("替代文件失效，请先入库或刷新"));
+                    return Err(rule(ui_text!(
+                        "errors.replacementMissingImportOrRefreshFirst"
+                    )));
                 }
                 if let Some(id) = &group_id {
                     find_group(&plan.next, id)?;
@@ -584,11 +591,11 @@ impl LibraryService {
                 validate_groups(&plan.next, &mut plan.preview.blockers, false);
                 plan.preview
                     .changes
-                    .push("修复组引用并保留原启用状态；实例不变".into());
+                    .push(ui_text!("backend.repairGroupReferencesAndKeepEnabledStates").into());
             }
             LibraryIntent::Tags { mod_id, tags } => {
                 if mod_id.is_empty() {
-                    return Err(rule("未知身份不能设置身份标签"));
+                    return Err(rule(ui_text!("errors.cannotTagAnUnknownIdentity")));
                 }
                 let tags = bounded(tags)?
                     .into_iter()
@@ -596,12 +603,12 @@ impl LibraryService {
                     .filter(|t| !t.is_empty())
                     .collect::<BTreeSet<_>>();
                 if tags.iter().any(|t| t.len() > 100) {
-                    return Err(rule("标签过长"));
+                    return Err(rule(ui_text!("errors.tagTooLong")));
                 }
                 plan.next.tags.insert(mod_id, tags.into_iter().collect());
                 plan.preview
                     .changes
-                    .push("保存身份标签，作用于该 ID 的所有版本".into());
+                    .push(ui_text!("backend.saveTagsForAllVersionsOfThis").into());
             }
             LibraryIntent::SaveInstance {
                 mut instance,
@@ -615,7 +622,7 @@ impl LibraryService {
                 }
                 let mods = Path::new(&instance.mods_directory);
                 if !mods.is_absolute() {
-                    return Err(rule("mods 路径须为绝对路径"));
+                    return Err(rule(ui_text!("errors.useAnAbsoluteModsPath")));
                 }
                 let mods = resolve_directory(mods)?;
                 instance.mods_directory = display(&mods);
@@ -629,19 +636,19 @@ impl LibraryService {
                         || !instance.environment.loader.supports_mods())
                 {
                     plan.preview.excluded.push(format!(
-                        "{}：{}，未登记",
-                        instance.name,
-                        if detected.loader == LoaderKind::Vanilla
+                        ui_text!("errors.notRegistered"),
+                        path = instance.name,
+                        reason = if detected.loader == LoaderKind::Vanilla
                             || instance.environment.loader == LoaderKind::Vanilla
                         {
-                            "原版游戏不支持直接加载模组"
+                            ui_text!("errors.vanillaMinecraftCannotLoadModsDirectly")
                         } else {
-                            "未知加载器；可确认受支持加载器后重新添加"
+                            ui_text!("errors.unknownLoaderConfirmASupportedLoaderAnd")
                         }
                     ));
-                    plan.preview
-                        .blockers
-                        .push("此实例未满足模组实例的登记条件".into());
+                    plan.preview.blockers.push(
+                        ui_text!("errors.instanceDoesNotMeetModdedInstanceRequirements").into(),
+                    );
                     return self.finish_preview(plan, original);
                 }
                 if plan.next.instances.iter().any(|i| {
@@ -649,7 +656,9 @@ impl LibraryService {
                         && GameDirectory::open(Path::new(&i.directory))
                             .is_ok_and(|other| other.identity == game.identity)
                 }) {
-                    return Err(rule("这个实例目录已登记，请编辑已有实例"));
+                    return Err(rule(ui_text!(
+                        "errors.folderAlreadyRegisteredEditTheExistingInstance"
+                    )));
                 }
                 if instance.id.is_empty() {
                     instance.id = uid();
@@ -664,9 +673,9 @@ impl LibraryService {
                 plan.next.instances.push(instance);
                 roots::regroup(&mut plan.next);
                 self.check_overlap(&plan.next)?;
-                plan.preview
-                    .changes
-                    .push("保存实例登记，不修改游戏版本或模组".into());
+                plan.preview.changes.push(
+                    ui_text!("backend.registerInstanceWithoutChangingMinecraftOrMods").into(),
+                );
             }
             LibraryIntent::RemoveInstance { id } => {
                 find_instance(&plan.next, &id)?;
@@ -674,19 +683,22 @@ impl LibraryService {
                 roots::regroup(&mut plan.next);
                 plan.preview
                     .changes
-                    .push("解除实例管理，保留所有游戏文件".into());
+                    .push(ui_text!("backend.stopManagingThisInstanceAndKeepAll").into());
             }
             LibraryIntent::DeleteInstance { id, directory } => {
                 let instance = find_instance(&plan.next, &id)?;
                 if instance.directory != directory {
-                    return Err(rule("实例目录已变化，请重新确认删除范围"));
+                    return Err(rule(ui_text!(
+                        "errors.instanceFolderChangedConfirmDeletionScopeAgain"
+                    )));
                 }
                 plan.instance_deletion = Some(self.plan_instance_deletion(&plan.next, instance)?);
                 plan.next.instances.retain(|i| i.id != id);
                 roots::regroup(&mut plan.next);
-                plan.preview
-                    .changes
-                    .push(format!("彻底删除实例目录 {} 及其中的文件", directory));
+                plan.preview.changes.push(format!(
+                    ui_text!("backend.permanentlyDeleteAndItsContents"),
+                    path = directory
+                ));
             }
             LibraryIntent::AddGameRoot { path, isolated } => {
                 let root = GameDirectory::open(Path::new(&path))?;
@@ -694,7 +706,7 @@ impl LibraryService {
                     GameDirectory::open(Path::new(&r.directory))
                         .is_ok_and(|other| other.identity == root.identity)
                 }) {
-                    return Err(rule("游戏目录已登记，请使用重新扫描"));
+                    return Err(rule(ui_text!("errors.gameFolderAlreadyRegisteredRescanIt")));
                 }
                 let id = uid();
                 plan.next.game_roots.push(ManagedGameRoot {
@@ -712,26 +724,30 @@ impl LibraryService {
                     .game_roots
                     .iter()
                     .find(|r| r.id == id)
-                    .ok_or_else(|| rule("游戏目录不存在"))?
+                    .ok_or_else(|| rule(ui_text!("errors.gameFolderNotFound")))?
                     .clone();
                 plan.next
                     .instances
                     .retain(|i| !root.instance_ids.contains(&i.id));
                 plan.next.game_roots.retain(|r| r.id != id);
                 plan.preview.changes.push(format!(
-                    "移除游戏目录 {}，同时解除 {} 个实例的管理；保留所有游戏文件",
-                    root.directory,
-                    root.instance_ids.len()
+                    ui_text!("backend.removeGameFolderAndStopManagingInstances"),
+                    path = root.directory,
+                    count = root.instance_ids.len()
                 ));
             }
             LibraryIntent::LibraryRoot { path } => {
                 let root = Path::new(&path);
                 if !root.is_absolute() {
-                    return Err(rule("模组库需要绝对路径"));
+                    return Err(rule(ui_text!("errors.useAnAbsoluteLibraryPath")));
                 }
                 let root = resolve_directory(root)?;
                 if !root.exists() {
-                    capture_root(&mut plan, root.parent().ok_or_else(|| rule("库路径无效"))?)?;
+                    capture_root(
+                        &mut plan,
+                        root.parent()
+                            .ok_or_else(|| rule(ui_text!("errors.invalidLibraryPath")))?,
+                    )?;
                     plan.directories.push(root.clone());
                 }
                 let old = plan.next.clone();
@@ -746,13 +762,15 @@ impl LibraryService {
                             if let Some(file) = plan.next.files.iter_mut().find(|v| v.id == f.id) {
                                 file.missing = false;
                             }
-                            plan.preview
-                                .notices
-                                .push(format!("重新连接已搬迁的库文件：{}", f.name));
+                            plan.preview.notices.push(format!(
+                                ui_text!("backend.reconnectMovedLibraryFile"),
+                                path = f.name
+                            ));
                         } else {
-                            plan.preview
-                                .notices
-                                .push(format!("{} 仍为失效引用，应用前需要修复或移除", f.name));
+                            plan.preview.notices.push(format!(
+                                ui_text!("errors.isStillMissingRepairOrRemoveBefore"),
+                                name = f.name
+                            ));
                         }
                         continue;
                     }
@@ -765,16 +783,17 @@ impl LibraryService {
                             plan.checks.insert(to, Some(f.sha256.clone()));
                             continue;
                         }
-                        plan.preview
-                            .blockers
-                            .push(format!("新库目标已存在：{}", display(&to)));
+                        plan.preview.blockers.push(format!(
+                            ui_text!("errors.newLibraryTargetExists"),
+                            path = display(&to)
+                        ));
                         continue;
                     }
                     change(&mut plan, to, Some(from))?;
                 }
                 plan.preview
                     .changes
-                    .push("切换库位置并复制已有库文件，原位置保留由用户管理".into());
+                    .push(ui_text!("backend.copyLibraryToTheNewLocationManage").into());
             }
             LibraryIntent::Apply {
                 instance_id,
@@ -833,19 +852,24 @@ impl LibraryService {
                     }
                 }
                 if chosen.len() != selected.iter().collect::<BTreeSet<_>>().len() {
-                    return Err(rule("实例文件已改变，请刷新后重选"));
+                    return Err(rule(ui_text!(
+                        "errors.instanceFilesChangedRefreshAndSelectAgain"
+                    )));
                 }
                 if action == "copy" {
-                    let target = target_id.as_deref().ok_or_else(|| rule("请选择目标实例"))?;
+                    let target = target_id
+                        .as_deref()
+                        .ok_or_else(|| rule(ui_text!("errors.chooseATargetInstance")))?;
                     if target == instance_id {
-                        return Err(rule("请选择其他目标实例"));
+                        return Err(rule(ui_text!("errors.chooseADifferentTargetInstance")));
                     }
                     let mut sources = Vec::new();
                     for f in chosen {
                         let path = PathBuf::from(&f.path);
                         capture_root(
                             &mut plan,
-                            path.parent().ok_or_else(|| rule("来源目录无效"))?,
+                            path.parent()
+                                .ok_or_else(|| rule(ui_text!("errors.invalidSourceFolder")))?,
                         )?;
                         sources.push((
                             LibraryFile {
@@ -879,7 +903,7 @@ impl LibraryService {
                         let g = ModGroup {
                             id: uid(),
                             name,
-                            note: "一组模组".into(),
+                            note: ui_text!("backend.aCollectionOfMods").into(),
                             loader: environment.loader,
                             minecraft_version: environment
                                 .minecraft_version
@@ -888,9 +912,10 @@ impl LibraryService {
                         };
                         validate_group_environment(&g, true)?;
                         validate_group(&plan.next, &g, &mut plan.preview.blockers, false);
-                        plan.preview
-                            .changes
-                            .push(format!("从实例创建组 {}，保留启用状态", g.name));
+                        plan.preview.changes.push(format!(
+                            ui_text!("backend.createGroupFromInstanceAndKeepEnabled"),
+                            name = g.name
+                        ));
                         plan.next.groups.push(g);
                     }
                 } else if action == "remove" {
@@ -900,7 +925,7 @@ impl LibraryService {
                         change(&mut plan, PathBuf::from(&f.path), None)?;
                     }
                 } else {
-                    return Err(rule("首版不提供该实例操作"));
+                    return Err(rule(ui_text!("errors.unsupportedInstanceAction")));
                 }
             }
         }
@@ -918,7 +943,17 @@ impl LibraryService {
         }
         plan.next.revision = plan.base_revision + 1;
         plan.scope = executor::change_scope(&serde_json::from_str(&original)?, &plan)?;
-        let result = plan.preview.clone();
+        let mut result = plan.preview.clone();
+        result.messages = crate::domain::UiMessage::list(
+            result
+                .changes
+                .iter()
+                .chain(&result.notices)
+                .chain(&result.excluded)
+                .chain(&result.blockers)
+                .chain(&result.compatibility)
+                .chain(result.skipped_items.iter().map(|item| &item.message)),
+        );
         self.executor.register(plan)?;
         Ok(result)
     }
@@ -932,12 +967,12 @@ impl LibraryService {
         if files.iter().any(|f| f.enabled) && !instance.environment.loader.supports_mods() {
             plan.preview
                 .blockers
-                .push("原版或未知加载器实例不能启用模组，请先确认受支持加载器".into());
+                .push(ui_text!("errors.confirmASupportedLoaderBeforeEnablingMods").into());
             return Ok(());
         }
         let paths = bounded(files.iter().map(|f| f.path.clone()).collect())?;
         if paths.len() != files.len() {
-            return Err(rule("同一路径不能重复设置启用状态"));
+            return Err(rule(ui_text!("errors.cannotSetTheSamePathTwice")));
         }
         if files.is_empty() {
             return Ok(());
@@ -974,9 +1009,10 @@ impl LibraryService {
                 format!("{name}.disabled")
             });
             if target.exists() {
-                plan.preview
-                    .blockers
-                    .push(format!("状态目标重名：{}", display(&target)));
+                plan.preview.blockers.push(format!(
+                    ui_text!("errors.duplicateStateTarget"),
+                    path = display(&target)
+                ));
                 continue;
             }
             change(plan, target.clone(), Some(source.clone()))?;
@@ -994,7 +1030,9 @@ impl LibraryService {
             }
         }
         if seen != requested.len() {
-            return Err(rule("实例文件已改变，请刷新后重选"));
+            return Err(rule(ui_text!(
+                "errors.instanceFilesChangedRefreshAndSelectAgain"
+            )));
         }
         if !enabled_files.is_empty() {
             let mut available = self.scan_instance(instance, false)?;
@@ -1021,7 +1059,7 @@ impl LibraryService {
             if let Ok(other) = resolve_directory(Path::new(&game_root.directory))
                 && (root.starts_with(&other) || other.starts_with(&root))
             {
-                return Err(rule("模组库与游戏根目录不能重叠"));
+                return Err(rule(ui_text!("errors.libraryAndGameRootMustNotOverlap")));
             }
         }
         for i in &state.instances {
@@ -1029,7 +1067,7 @@ impl LibraryService {
                 if let Ok(other) = resolve_directory(Path::new(p))
                     && (root.starts_with(&other) || other.starts_with(&root))
                 {
-                    return Err(rule("模组库与游戏或 mods 目录不能重叠或互为路径别名"));
+                    return Err(rule(ui_text!("errors.libraryGameAndModsFoldersMustNot")));
                 }
             }
         }
@@ -1051,17 +1089,19 @@ impl LibraryService {
         context: &mut ImportContext,
     ) -> Result<Option<String>> {
         if !self.root(&plan.next).is_dir() {
-            return Err(rule("模组库位置不可用，请先在设置中重新指定可写位置"));
+            return Err(rule(ui_text!(
+                "errors.libraryUnavailableChooseAWritableFolderIn"
+            )));
         }
         let path = fs::canonicalize(path)?;
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| rule("文件名无效"))?
+            .ok_or_else(|| rule(ui_text!("errors.invalidFileName")))?
             .trim_end_matches(".disabled")
             .to_owned();
         if !name.to_ascii_lowercase().ends_with(".jar") {
-            return Err(rule("请选择 JAR 或已禁用的 JAR 文件"));
+            return Err(rule(ui_text!("errors.chooseAJAROrDisabledJAR")));
         }
         let (hash, mods, issues) = read_jar(&path)?;
         if let Some(store) = &context.information {
@@ -1115,12 +1155,18 @@ impl LibraryService {
                 .iter()
                 .any(|c| c.path == stored && c.after.as_deref() == Some(hash.as_str()))
             {
-                plan.preview.notices.push(format!("相同内容已复用：{name}"));
+                plan.preview.notices.push(format!(
+                    ui_text!("backend.reusedIdenticalFile"),
+                    name = name
+                ));
                 return Ok(Some(file.id));
             }
             if hash_if_exists(&stored)?.as_deref() == Some(hash.as_str()) {
                 plan.checks.insert(stored, Some(hash.clone()));
-                plan.preview.notices.push(format!("相同内容已复用：{name}"));
+                plan.preview.notices.push(format!(
+                    ui_text!("backend.reusedIdenticalFile"),
+                    name = name
+                ));
                 return Ok(Some(file.id));
             }
             if let Some(stale) = plan.next.files.iter_mut().find(|f| f.id == file.id) {
@@ -1138,7 +1184,10 @@ impl LibraryService {
             let issue = OperationNotice {
                 code: "sameVersionDifferentContent".into(),
                 target: display(&path),
-                message: format!("跳过同版本不同内容：{name}；可使用独立替换操作"),
+                message: format!(
+                    ui_text!("backend.skippedDifferingContentsForTheSameVersion"),
+                    name = name
+                ),
             };
             plan.preview.skipped_items.push(issue.clone());
             plan.preview.conflicts.push(issue);
@@ -1160,7 +1209,9 @@ impl LibraryService {
             plan.next.files.len() - 1,
             plan.next.files.last().expect("刚加入文件"),
         );
-        plan.preview.changes.push(format!("导入模组库：{name}"));
+        plan.preview
+            .changes
+            .push(format!(ui_text!("backend.importToLibrary"), name = name));
         Ok(Some(id))
     }
     fn capture_inventory(
@@ -1181,7 +1232,7 @@ impl LibraryService {
             &plan.next,
             &ModGroup {
                 id: String::new(),
-                name: "目标组合".into(),
+                name: ui_text!("backend.targetSet").into(),
                 note: String::new(),
                 loader: LoaderKind::Unknown,
                 minecraft_version: None,
@@ -1212,17 +1263,19 @@ impl LibraryService {
         mode: &str,
     ) -> Result<()> {
         if !matches!(mode, "append" | "switch") {
-            return Err(rule("应用方式无效"));
+            return Err(rule(ui_text!("errors.invalidApplyMode")));
         }
         let instance = find_instance(&plan.next, id)?.clone();
         if !desired.is_empty() && !instance.environment.loader.supports_mods() {
             plan.preview
                 .blockers
-                .push("原版或未知加载器实例不能添加模组，请先确认受支持加载器".into());
+                .push(ui_text!("errors.confirmASupportedLoaderBeforeAddingMods").into());
             return Ok(());
         }
         if mode == "append" && desired.is_empty() {
-            plan.preview.notices.push("空组追加，无需操作".into());
+            plan.preview
+                .notices
+                .push(ui_text!("backend.emptyGroupNothingToAdd").into());
             return Ok(());
         }
         let inventory = self.capture_inventory(plan, &instance)?;
@@ -1236,9 +1289,10 @@ impl LibraryService {
         for (f, _, _) in &desired {
             for id in ids(&f.mods) {
                 if !declared.insert(id.clone()) {
-                    plan.preview
-                        .blockers
-                        .push(format!("所选文件重复声明模组：{id}"));
+                    plan.preview.blockers.push(format!(
+                        ui_text!("errors.duplicateModIDInSelection"),
+                        id = id
+                    ));
                 }
             }
         }
@@ -1270,7 +1324,7 @@ impl LibraryService {
             if desired.is_empty() {
                 plan.preview
                     .notices
-                    .push("空组完整切换：将移除全部受管理模组，保留非模组文件".into());
+                    .push(ui_text!("backend.switchingToAnEmptyGroupRemovesManaged").into());
             }
         }
         for (f, enabled, source) in desired {
@@ -1291,14 +1345,16 @@ impl LibraryService {
             let existing = if same.len() == 1 {
                 Some(same[0])
             } else if mode == "append" && same.len() > 1 {
-                plan.preview
-                    .blockers
-                    .push(format!("{} 有多个相同内容旧文件，请先整理实例", f.name));
+                plan.preview.blockers.push(format!(
+                    ui_text!("errors.hasMultipleIdenticalOldFilesCleanUp"),
+                    name = f.name
+                ));
                 continue;
             } else if mode == "append" && matching.len() > 1 {
-                plan.preview
-                    .blockers
-                    .push(format!("{} 对应多个候选旧文件，请先整理实例", f.name));
+                plan.preview.blockers.push(format!(
+                    ui_text!("errors.matchesMultipleOldFilesCleanUpThe"),
+                    name = f.name
+                ));
                 continue;
             } else if mode == "append" {
                 matching.first().copied()
@@ -1318,14 +1374,15 @@ impl LibraryService {
             if !outputs.insert(key) {
                 plan.preview
                     .blockers
-                    .push(format!("目标文件名重复：{name}"));
+                    .push(format!(ui_text!("errors.duplicateTargetName"), name = name));
                 continue;
             }
             let occupied = by_path.get(target.as_path()).copied();
             if target.exists() && occupied.is_none() {
-                plan.preview
-                    .blockers
-                    .push(format!("目标与非受管理文件冲突：{name}"));
+                plan.preview.blockers.push(format!(
+                    ui_text!("errors.conflictsWithUnmanagedFile"),
+                    name = name
+                ));
                 continue;
             }
             if let Some(o) = occupied
@@ -1333,9 +1390,10 @@ impl LibraryService {
                 && (mode == "append" && existing.is_none_or(|e| e.path != o.path)
                     || ids(&o.mods).is_empty())
             {
-                plan.preview
-                    .blockers
-                    .push(format!("无法确定覆盖对象：{name}"));
+                plan.preview.blockers.push(format!(
+                    ui_text!("errors.unclearReplacementTarget"),
+                    name = name
+                ));
                 continue;
             }
             if let Some(e) = existing {
@@ -1368,9 +1426,10 @@ impl LibraryService {
             .filter(|e| !managed_name(&e.file_name().to_string_lossy()))
             .count();
         if other > 0 {
-            plan.preview
-                .notices
-                .push(format!("保留 {other} 个非模组文件或目录"));
+            plan.preview.notices.push(format!(
+                ui_text!("backend.keepNonModFilesOrFolders"),
+                other = other
+            ));
         }
 
         check_compatibility(
@@ -1401,7 +1460,9 @@ impl LibraryService {
         fault: Option<usize>,
         cancel: Option<&AtomicBool>,
     ) -> Result<LibraryOutcome> {
-        self.executor.execute(self, id, force, fault, cancel)
+        let mut result = self.executor.execute(self, id, force, fault, cancel)?;
+        result.ui = crate::domain::UiMessage::describe(&result.message);
+        Ok(result)
     }
     pub(crate) fn discard_prepared(&self, id: &str) -> Result<()> {
         self.executor.discard(id)
@@ -1429,7 +1490,7 @@ impl LibraryService {
 
 fn bounded(values: Vec<String>) -> Result<Vec<String>> {
     if values.len() > 10000 || values.iter().any(|v| v.len() > 32768) {
-        return Err(rule("请求超过处理上限"));
+        return Err(rule(ui_text!("errors.requestExceedsProcessingLimit")));
     }
     Ok(values
         .into_iter()
@@ -1447,8 +1508,8 @@ fn shared_notice(state: &LibraryCatalog, instance: &ManagedInstance, notices: &m
                 .is_ok_and(|v| v.identity == root.identity)
         {
             notices.push(format!(
-                "共享 mods 目录：此次文件操作也影响实例 {}",
-                other.name
+                ui_text!("backend.sharedModsFolderThisAlsoAffectsInstance"),
+                name = other.name
             ));
         }
     }
@@ -1456,22 +1517,29 @@ fn shared_notice(state: &LibraryCatalog, instance: &ManagedInstance, notices: &m
 fn affected_groups(plan: &mut Plan, id: &str) {
     for g in &plan.next.groups {
         if g.entries.iter().any(|e| e.file_id == id) {
-            plan.preview
-                .notices
-                .push(format!("影响 Mod 组：{}", g.name));
+            plan.preview.notices.push(format!(
+                ui_text!("backend.affectedModGroup"),
+                group = g.name
+            ));
         }
     }
 }
 fn capture_root(plan: &mut Plan, path: &Path) -> Result<()> {
     if !path.exists() {
-        return capture_root(plan, path.parent().ok_or_else(|| rule("目录不存在"))?);
+        return capture_root(
+            plan,
+            path.parent()
+                .ok_or_else(|| rule(ui_text!("errors.folderNotFound")))?,
+        );
     }
     let root = GameDirectory::open(path)?;
     plan.roots.insert(root.path().to_owned(), root.identity);
     Ok(())
 }
 fn change(plan: &mut Plan, path: PathBuf, source: Option<PathBuf>) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| rule("目标路径无效"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| rule(ui_text!("errors.invalidTargetPath")))?;
     capture_root(plan, parent)?;
     let before = if let Some(hash) = plan.checks.get(&path) {
         hash.clone()
@@ -1489,7 +1557,7 @@ fn change(plan: &mut Plan, path: PathBuf, source: Option<PathBuf>) -> Result<()>
     };
     if let Some(source) = &source {
         if after.is_none() {
-            return Err(rule("源文件不存在"));
+            return Err(rule(ui_text!("errors.sourceFileNotFound")));
         }
         plan.checks.insert(source.clone(), after.clone());
     }
@@ -1501,16 +1569,16 @@ fn change(plan: &mut Plan, path: PathBuf, source: Option<PathBuf>) -> Result<()>
         schedule_directory(plan, parent)?;
     }
     if plan.changes.iter().any(|c| c.path == path) {
-        return Err(rule("一次操作不能重复修改同一路径"));
+        return Err(rule(ui_text!("errors.cannotEditOnePathTwiceInOne")));
     }
     plan.preview.changes.push(format!(
         "{} {}",
         if after.is_none() {
-            "移除"
+            ui_text!("backend.remove")
         } else if before.is_none() {
-            "新增"
+            ui_text!("backend.add")
         } else {
-            "替换"
+            ui_text!("backend.replace")
         },
         display(&path)
     ));
@@ -1531,7 +1599,9 @@ fn schedule_directory(plan: &mut Plan, directory: &Path) -> Result<()> {
     {
         return Ok(());
     }
-    let parent = directory.parent().ok_or_else(|| rule("目录父路径不存在"))?;
+    let parent = directory
+        .parent()
+        .ok_or_else(|| rule(ui_text!("errors.parentPathNotFound")))?;
     schedule_directory(plan, parent)?;
     capture_root(plan, parent)?;
     plan.directories.push(directory.to_owned());
@@ -1548,13 +1618,15 @@ fn copy_checked(source: &Path, target: &Path, expected: Option<&str>) -> Result<
     output.sync_all()?;
     drop(output);
     if hash_if_exists(target)?.as_deref() != expected {
-        return Err(rule("暂存内容校验失败"));
+        return Err(rule(ui_text!("errors.stagingVerificationFailed")));
     }
     Ok(())
 }
 fn install(path: &Path, source: Option<PathBuf>) -> Result<()> {
     if let Some(source) = source {
-        let parent = path.parent().ok_or_else(|| rule("目标路径无效"))?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| rule(ui_text!("errors.invalidTargetPath")))?;
         let staged = tempfile::NamedTempFile::new_in(parent)?;
         fs::copy(source, staged.path())?;
         staged.as_file().sync_all()?;
@@ -1592,9 +1664,10 @@ fn check_compatibility(
                 .map(|reason| format!("{}：{}", file.name, reason)),
         );
         if file.mods.is_empty() {
-            preview
-                .notices
-                .push(format!("{}：信息未知，检查受限", file.name));
+            preview.notices.push(format!(
+                ui_text!("errors.unknownMetadataChecksLimited"),
+                file = file.name
+            ));
         }
     }
     let (missing, notices) = crate::application::compatibility_policy::direct_dependencies(

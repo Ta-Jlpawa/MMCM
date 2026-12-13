@@ -48,7 +48,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
     let wide = |v: &std::ffi::OsStr| -> Result<Vec<u16>> {
         let mut s: Vec<_> = v.encode_wide().collect();
         if s.contains(&0) {
-            return Err(error("invalidPath", "进程参数包含空字符"));
+            return Err(error(
+                "invalidPath",
+                ui_text!("errors.nullCharacterInProcessArguments"),
+            ));
         }
         s.push(0);
         Ok(s)
@@ -70,7 +73,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
     let raw = output.as_raw_handle();
     let job = Handle(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) });
     if job.0.is_null() {
-        return Err(error("process", "无法建立安装器进程组"));
+        return Err(error(
+            "process",
+            ui_text!("errors.cannotCreateInstallerProcessGroup"),
+        ));
     }
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -83,7 +89,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
         )
     } == 0
     {
-        return Err(error("process", "无法设置安装器进程保护"));
+        return Err(error(
+            "process",
+            ui_text!("errors.cannotApplyInstallerProcessProtection"),
+        ));
     }
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = std::mem::size_of_val(&startup) as u32;
@@ -104,7 +113,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
     }
     environment.push(0);
     if unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
-        return Err(error("process", "无法配置安装器日志"));
+        return Err(error(
+            "process",
+            ui_text!("errors.cannotConfigureInstallerLog"),
+        ));
     }
     let created = unsafe {
         CreateProcessW(
@@ -126,7 +138,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
     if created == 0 {
         return Err(error(
             "process",
-            format!("无法启动 Java/安装器：{}", std::io::Error::last_os_error()),
+            format!(
+                ui_text!("errors.cannotLaunchJavaOrInstaller"),
+                reason = std::io::Error::last_os_error()
+            ),
         ));
     }
     let process = Handle(info.hProcess);
@@ -137,19 +152,22 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
             TerminateProcess(process.0, 1);
             WaitForSingleObject(process.0, 5000);
         }
-        return Err(error("process", "无法接管安装器进程树"));
+        return Err(error(
+            "process",
+            ui_text!("errors.cannotManageInstallerProcessTree"),
+        ));
     }
     if unsafe { ResumeThread(thread.0) } == u32::MAX {
-        return Err(error("process", "无法恢复安装器进程"));
+        return Err(error("process", ui_text!("errors.cannotResumeInstaller")));
     }
     let started = Instant::now();
     let mut failure = None;
     loop {
         if cancel.load(Ordering::SeqCst) || started.elapsed() > request.timeout {
             failure = Some(if cancel.load(Ordering::SeqCst) {
-                error("cancelled", "安装器已取消")
+                error("cancelled", ui_text!("errors.installerCancelled"))
             } else {
-                error("processTimeout", "安装器超时")
+                error("processTimeout", ui_text!("errors.installerTimedOut"))
             });
             unsafe {
                 TerminateJobObject(job.0, 1);
@@ -157,7 +175,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
             break;
         }
         if output.metadata()?.len() > 16 * 1024 * 1024 {
-            failure = Some(error("processLogBudget", "安装器日志超出 16 MiB 预算"));
+            failure = Some(error(
+                "processLogBudget",
+                ui_text!("errors.installerLogExceeds16MiB"),
+            ));
             unsafe {
                 TerminateJobObject(job.0, 1);
             }
@@ -166,7 +187,10 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
         match unsafe { WaitForSingleObject(process.0, 100) } {
             WAIT_OBJECT_0 => break,
             WAIT_FAILED => {
-                failure = Some(error("process", "无法查询安装器状态"));
+                failure = Some(error(
+                    "process",
+                    ui_text!("errors.cannotQueryInstallerStatus"),
+                ));
                 unsafe {
                     TerminateJobObject(job.0, 1);
                 }
@@ -200,7 +224,7 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
         if Instant::now() > end {
             return Err(error(
                 "processResidual",
-                "安装器进程尚未全部退出，暂存材料已保留",
+                ui_text!("errors.installerProcessesStillRunningStagingFilesRetained"),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -213,8 +237,9 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
         let mut failure = error(
             "installerFailed",
             format!(
-                "安装器退出码 {exit}；可重试，或取消本次安装。安装日志：{}",
-                request.log.display()
+                ui_text!("errors.installerExitedWithCodeRetryOrCancel"),
+                exit = exit,
+                path = request.log.display()
             ),
         );
         failure.retryable = true;
@@ -226,7 +251,7 @@ pub fn run(request: ProcessRequest<'_>, cancel: &AtomicBool) -> Result<()> {
 pub fn run(_: ProcessRequest<'_>, _: &AtomicBool) -> Result<()> {
     Err(error(
         "unsupportedEnvironment",
-        "首版整合包安装仅支持 Windows x64",
+        ui_text!("errors.modpackInstallationRequiresWindowsX64Detail"),
     ))
 }
 // 按 Windows argv 规则转义，不经 cmd/PowerShell 拼接执行。

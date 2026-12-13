@@ -1,4 +1,4 @@
-import { lineDiff } from "./configEditing";
+import { lineDiff } from "./lineDiff";
 self.onmessage = (event: MessageEvent<{
     before: string;
     after: string;

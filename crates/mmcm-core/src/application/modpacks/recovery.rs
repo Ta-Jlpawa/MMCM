@@ -26,13 +26,13 @@ impl Part {
     pub fn impact(&self) -> &'static str {
         match self {
             Self::Java => {
-                "使用相应版本的 Java 前，依赖 Java 的安装器可能无法运行，实例也可能无法启动。"
+                ui_text!("errors.installTheCorrectJavaVersionToRun")
             }
-            Self::Loader => "加载器环境补齐前，启动器可能无法加载此整合包的模组。",
+            Self::Loader => ui_text!("errors.theLauncherMayNotLoadModsUntil"),
             Self::File(path) if path.starts_with("assets/") => {
-                "受影响的原版资源可能缺失，游戏音效、纹理或启动器的资源检查可能受影响。"
+                ui_text!("errors.missingAssetsMayAffectSoundsTexturesAnd")
             }
-            _ => "受影响的运行文件补齐前，启动器可能无法启动实例。",
+            _ => ui_text!("errors.theInstanceMayNotStartUntilMissing"),
         }
     }
 }
@@ -52,6 +52,7 @@ impl Recovery {
     pub fn file_error(&self, path: &str, mut issue: CommandError) -> CommandError {
         if issue.code != "sharedResourceConflict" {
             issue.message = format!("{path} · {}", issue.message);
+            issue.ui = crate::domain::UiMessage::describe(&issue.message);
         }
         self.failures
             .lock()

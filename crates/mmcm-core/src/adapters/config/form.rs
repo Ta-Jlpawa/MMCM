@@ -33,7 +33,7 @@ pub struct Form {
 
 fn plain(text: &str) -> Result<&str, String> {
     if text.len() > MAX_CONFIG_BYTES || text.contains('\0') {
-        return Err("仅支持不含空字符且不超过 5 MiB 的 UTF-8 文本".into());
+        return Err(ui_text!("errors.onlyUTF8TextUpTo5").into());
     }
     Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
@@ -43,10 +43,11 @@ pub fn validate(format: ConfigFormat, text: &str) -> Result<(), String> {
     match format {
         ConfigFormat::Json => {
             serde_json::from_str::<serde_json::Value>(text)
-                .map_err(|e| format!("JSON 语法错误：{e}"))?;
+                .map_err(|e| format!(ui_text!("errors.jsonSyntaxError"), e = e))?;
         }
         ConfigFormat::Toml => {
-            Document::parse(text).map_err(|e| format!("TOML 语法错误：{e}"))?;
+            Document::parse(text)
+                .map_err(|e| format!(ui_text!("errors.tomlSyntaxError"), e = e))?;
         }
         ConfigFormat::Text => {}
     }
@@ -185,17 +186,19 @@ pub fn inspect(format: ConfigFormat, source: &str) -> Form {
 fn fields(format: ConfigFormat, source: &str) -> Result<Form, String> {
     let text = plain(source)?;
     if format == ConfigFormat::Text {
-        return Err("仅文本编辑，此格式不检查语法".into());
+        return Err(ui_text!("errors.textOnlySyntaxCheckingIsUnavailable").into());
     }
     let parsed = parse(format, text).map_err(|reason| {
         validate(format, text)
             .err()
             .unwrap_or_else(|| match reason {
-                ConfigReadOnlyReason::DuplicateKey => "文件包含重复键，请在文本模式中检查".into(),
-                ConfigReadOnlyReason::ResourceLimit => {
-                    "配置结构超过表单解析限制，可继续使用文本模式".into()
+                ConfigReadOnlyReason::DuplicateKey => {
+                    ui_text!("errors.duplicateKeysCheckInTextMode").into()
                 }
-                _ => "此文档的结构仅支持文本编辑".into(),
+                ConfigReadOnlyReason::ResourceLimit => {
+                    ui_text!("errors.configurationExceedsFormLimitsUseTextMode").into()
+                }
+                _ => ui_text!("errors.thisDocumentSupportsTextEditingOnly").into(),
             })
     })?;
     let mut form = Form::default();

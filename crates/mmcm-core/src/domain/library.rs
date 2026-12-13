@@ -1,3 +1,4 @@
+use super::UiMessage;
 use super::{InstanceEnvironment, LoaderKind, ModDeclaration};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -183,6 +184,8 @@ pub enum LibraryIntent {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryPreview {
+    #[serde(default)]
+    pub messages: std::collections::BTreeMap<String, UiMessage>,
     pub id: String,
     pub changes: Vec<String>,
     pub notices: Vec<String>,
@@ -198,6 +201,9 @@ pub struct LibraryPreview {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryOutcome {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub success: bool,
     pub message: String,
     pub residual_directory: Option<String>,
@@ -209,6 +215,8 @@ pub struct LibraryOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AppendRecord {
+    #[serde(default)]
+    pub messages: std::collections::BTreeMap<String, UiMessage>,
     pub id: String,
     #[ts(type = "number")]
     pub completed_at: u64,

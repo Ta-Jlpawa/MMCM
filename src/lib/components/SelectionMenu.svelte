@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import ActionMenu from "./ActionMenu.svelte";
 
   let { page, ids, onchange }: {
@@ -8,7 +9,7 @@
   } = $props();
 </script>
 
-<ActionMenu label="快捷操作" items={[
-  { label: "选择当前页", disabled: !page.length, run: () => onchange([...new Set([...ids, ...page])]) },
-  { label: "清空选择", disabled: !ids.length, run: () => onchange([]) },
+<ActionMenu label={tr("selection.quickActions")} items={[
+  { id: "selectPage", label: tr("selection.selectPage"), disabled: !page.length, run: () => onchange([...new Set([...ids, ...page])]) },
+  { id: "clear", label: tr("selection.clear"), disabled: !ids.length, run: () => onchange([]) },
 ]} />

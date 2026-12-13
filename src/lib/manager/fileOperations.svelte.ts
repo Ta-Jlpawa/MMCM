@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type {
   LibraryIntent,
   LibraryOutcome,
@@ -39,7 +40,7 @@ export class FileOperations {
     return "confirm";
   }
   async commit() {
-    if (!this.preview) throw Error("预览已失效，请重新生成");
+    if (!this.preview) throw Error(tr("common.previewExpiredGenerateANewPreview"));
     const result = await this.api.execute(this.preview.id, this.force);
     const skipped = this.preview.skippedItems.map((item) => item.message);
     this.open = false;

@@ -20,7 +20,7 @@ pub async fn mod_pick_file(window: WebviewWindow) -> Result<Option<String>, Stri
             .dialog()
             .file()
             .set_parent(&window)
-            .add_filter("Minecraft 模组", &["jar"])
+            .add_filter(&crate::language::text("native.minecraftMods"), &["jar"])
             .blocking_pick_file()
             .map(|p| {
                 p.into_path()

@@ -23,4 +23,10 @@ document.addEventListener(
   { capture: true },
 );
 
-mount(App, { target });
+import { initializeLanguage, tr } from "./lib/i18n";
+import { notify } from "./lib/components/toasts";
+
+void initializeLanguage().catch(() => ["language.json"]).then(warnings => {
+  mount(App, { target });
+  if (warnings.length) notify(() => tr("settings.invalidPacks", { files: warnings.join(", ") }), "warning");
+});

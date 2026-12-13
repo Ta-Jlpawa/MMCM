@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { get, writable } from "svelte/store";
 import type { PackImportSettings } from "../generated/Modpack";
 
@@ -39,7 +40,7 @@ function save(value: PackImportSettings) {
     modpackSettingsError.set("");
     return true;
   } catch {
-    modpackSettingsError.set("无法保存整合包导入设置，请重试。");
+    modpackSettingsError.set(tr("modpacks.couldNotSaveImportSettingsTry"));
     return false;
   }
 }

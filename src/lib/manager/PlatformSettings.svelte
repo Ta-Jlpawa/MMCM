@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { message as uiText } from "../i18n/messages";
+  import { tr } from "../i18n";
   import { rearrange } from "../components/motion";
   import { onMount } from "svelte";
   import InfoHint from "../components/InfoHint.svelte";
@@ -16,11 +18,11 @@
     DownloadSource,
     PlatformSettingsStatus,
   } from "../generated/Online";
-  const sources = {
-    mcim: { label: "MCIM 社区源", supports: "Modrinth、CurseForge 模组" },
-    modrinth: { label: "Modrinth 官方", supports: "Modrinth 模组" },
-    curseforge: { label: "CurseForge 官方", supports: "CurseForge 模组" },
-  };
+  const sources = $derived({
+    mcim: { label: tr("online.mcimCommunity"), supports: tr("online.modrinthAndCurseForgeMods") },
+    modrinth: { label: tr("online.modrinthOfficial"), supports: tr("online.modrinthMods") },
+    curseforge: { label: tr("online.curseforgeOfficial"), supports: tr("online.curseforgeMods") },
+  });
   const initialOrder: DownloadSource[] = ["mcim", "modrinth", "curseforge"];
   const id = $props.id();
   let sourcesError = $state("");
@@ -77,13 +79,13 @@
 </script>
 
 <div class="setting-label">
-  <strong>下载源优先级</strong>
+  <strong>{tr("online.downloadPriority")}</strong>
   <InfoHint
-    label="下载源"
-    text="从上到下按优先级尝试已开启且支持该模组的平台来源。MCIM 无需 CurseForge API Key。"
+    label={tr("online.downloadSources")}
+    text={tr("online.enabledSourcesThatSupportThisMod")}
   />
 </div>
-<ol class="source-priority" aria-label="下载源，从高到低">
+<ol class="source-priority" aria-label={tr("online.downloadSourcesInPriorityOrder")}>
   {#each $downloadSources?.priority ?? initialOrder as key, index (key)}
     {@const source = sources[key]}
     <li class="appearance-setting source-row" animate:rearrange>
@@ -94,14 +96,14 @@
       <div class="source-controls">
         <button
           type="button"
-          aria-label={`${source.label}上移`}
+          aria-label={tr("online.moveUp", { name: source.label })}
           disabled={!$downloadSources || $pendingDownloadOrder || index === 0}
-          onclick={() => moveSource(key, -1)}>上移</button>
+          onclick={() => moveSource(key, -1)}>{tr("online.moveUpLabel")}</button>
         <button
           type="button"
-          aria-label={`${source.label}下移`}
+          aria-label={tr("online.moveDown", { name: source.label })}
           disabled={!$downloadSources || $pendingDownloadOrder || index === initialOrder.length - 1}
-          onclick={() => moveSource(key, 1)}>下移</button>
+          onclick={() => moveSource(key, 1)}>{tr("online.moveDownLabel")}</button>
         <button
           class="switch source-switch"
           type="button"
@@ -120,10 +122,10 @@
   </p>{/if}
 
 <div class="setting-label">
-  <label for="curseforge-key">CurseForge API Key</label>
+  <label for="curseforge-key">{tr("online.curseforgeKey")}</label>
   <InfoHint
-    label="CurseForge API Key"
-    text="CurseForge 官方源需要开发者 API Key。可在 CurseForge Support 的 About the CurseForge API and How to Apply for a Key 页面申请。密钥由当前 Windows 用户加密保存，换机或换用户可能需要重新输入。"
+    label={tr("online.curseforgeKey")}
+    text={tr("online.theOfficialCurseForgeSourceRequiresA")}
   />
 </div>
 <input
@@ -134,27 +136,27 @@
   maxlength="1024"
   bind:value={apiKey}
   placeholder={platformStatus?.configured
-    ? "已保存；输入新密钥可替换"
-    : "输入 CurseForge 开发者 API Key"}
+    ? tr("online.savedEnterANewKeyTo")
+    : tr("online.enterCurseForgeDeveloperAPIKey")}
   disabled={platformBusy}
   aria-describedby="platform-status platform-error"
 />
 <div class="toolbar">
   <button
     disabled={platformBusy || !apiKey.trim()}
-    onclick={() => platformAction("save")}>保存</button
+    onclick={() => platformAction("save")}>{tr("common.save")}</button
   >
   <button
     disabled={platformBusy || !platformStatus?.configured || !!apiKey}
-    onclick={() => platformAction("validate")}>验证</button
+    onclick={() => platformAction("validate")}>{tr("online.verify")}</button
   >
   <button
     disabled={platformBusy || !platformStatus?.configured}
-    onclick={() => platformAction("clear")}>清除</button
+    onclick={() => platformAction("clear")}>{tr("online.clear")}</button
   >
 </div>
 <p id="platform-status" role="status">
-  {platformBusy ? "正在处理…" : platformStatus?.message || "正在读取平台设置…"}
+  {platformBusy ? tr("online.working") : uiText(platformStatus?.message ?? "") || tr("online.loadingPlatformSettings")}
 </p>
 <p id="platform-error" class="appearance-error" role="alert">{platformError}</p>
 

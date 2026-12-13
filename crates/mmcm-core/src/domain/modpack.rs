@@ -1,3 +1,4 @@
+use super::UiMessage;
 use super::{ChangeScope, CommandError, FileRef, LoaderKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -280,6 +281,9 @@ pub struct PackOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PackProgress {
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui: Option<UiMessage>,
     pub id: String,
     pub revision: u32,
     pub state: PackState,

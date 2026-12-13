@@ -141,7 +141,7 @@ impl ModOperationService {
                             impacts.push(compatibility::impact(
                                 "REPLACEMENT_ID_MISMATCH",
                                 ImpactLevel::Block,
-                                "新文件与待替换文件的顶层模组身份不一致".into(),
+                                ui_text!("errors.topLevelModIdentitiesDiffer").into(),
                             ));
                         }
                         selected.relative_path.clone()
@@ -162,7 +162,7 @@ impl ModOperationService {
                         impacts.push(compatibility::impact(
                             "TARGET_EXISTS",
                             ImpactLevel::Block,
-                            "目标同名文件已存在，导入不会覆盖；请选择版本替换".into(),
+                            ui_text!("errors.targetAlreadyExistsUseVersionReplacementTo").into(),
                         ));
                     }
                     steps.push(step);
@@ -177,7 +177,7 @@ impl ModOperationService {
                         impacts.push(compatibility::impact(
                             "REMOVAL_METADATA_UNKNOWN",
                             ImpactLevel::Unknown,
-                            "该文件的模组信息有异常，移除前请检查其用途".into(),
+                            ui_text!("errors.reviewThisFileBeforeRemovalItsMod").into(),
                         ));
                     }
                     steps.push(binary_files::step(
@@ -231,7 +231,7 @@ impl ModOperationService {
                         impacts.push(compatibility::impact(
                             "TARGET_EXISTS",
                             ImpactLevel::Block,
-                            "目标同名文件不同，移动或启停不会覆盖".into(),
+                            ui_text!("errors.differentFileWithSameNameMoveAnd").into(),
                         ));
                     }
                     let same = game.identity == target_game.identity
@@ -312,7 +312,10 @@ impl ModOperationService {
                 impacts.push(compatibility::impact(
                     "INSTANCE_READ_ONLY",
                     ImpactLevel::Block,
-                    format!("{} 仍为只读，请先允许修改模组", current.name),
+                    format!(
+                        ui_text!("errors.isReadOnlyAllowModChangesFirst"),
+                        detail = current.name
+                    ),
                 ));
             }
             if request.action != ModAction::Restore
@@ -322,8 +325,8 @@ impl ModOperationService {
                     "INSTANCE_RECOVERY_PENDING",
                     ImpactLevel::Block,
                     format!(
-                        "{} 有未处理的模组操作，请先恢复或确认保留当前文件",
-                        current.name
+                        ui_text!("errors.hasPendingOperationsRecoverOrConfirmCurrent"),
+                        detail = current.name
                     ),
                 ));
             }
@@ -332,12 +335,18 @@ impl ModOperationService {
                 ActivityStatus::Running => impacts.push(compatibility::impact(
                     "GAME_RUNNING",
                     ImpactLevel::Block,
-                    format!("{} 有关联 Java 游戏进程，暂缓修改", current.name),
+                    format!(
+                        ui_text!("errors.hasAnActiveJavaGameProcessWait"),
+                        detail = current.name
+                    ),
                 )),
                 ActivityStatus::Unknown => impacts.push(compatibility::impact(
                     "GAME_ACTIVITY_UNKNOWN",
                     ImpactLevel::Unknown,
-                    format!("{} 的游戏活动无法确认，需确认已停止后重试", current.name),
+                    format!(
+                        ui_text!("errors.cannotVerifyGameActivityForCloseThe"),
+                        detail = current.name
+                    ),
                 )),
                 ActivityStatus::Idle => (),
             }
@@ -353,8 +362,8 @@ impl ModOperationService {
                         "DEPENDENCY_OVERRIDE_UNKNOWN",
                         ImpactLevel::Unknown,
                         format!(
-                            "{} 存在 Fabric 依赖覆盖文件，当前按原始元数据检查；请核对覆盖规则",
-                            current.name
+                            ui_text!("errors.usesFabricDependencyOverridesReviewOverridesAgainst"),
+                            detail = current.name
                         ),
                     ));
                 }
@@ -614,7 +623,7 @@ fn assess_incoming(
         impacts.push(compatibility::impact(
             "JAR_NOT_INSTALLABLE",
             ImpactLevel::Block,
-            "JAR 损坏、元数据无效或超出读取预算，拒绝安装".into(),
+            ui_text!("errors.corruptInvalidOrOversizedJARInstallationRefused").into(),
         ));
     }
     let top = mods
@@ -627,21 +636,27 @@ fn assess_incoming(
         impacts.push(compatibility::impact(
             "LOADER_MISMATCH",
             ImpactLevel::Block,
-            format!("JAR 未声明支持目标加载器 {:?}", instance.environment.loader),
+            format!(
+                ui_text!("errors.jarDoesNotDeclareLoader"),
+                loader = format!("{:?}", instance.environment.loader)
+            ),
         ));
     }
     if matches!(instance.environment.loader, LoaderKind::Forge) {
         impacts.push(compatibility::impact(
             "LOADER_WRITE_UNSUPPORTED",
             ImpactLevel::Block,
-            "当前阶段仅开放 NeoForge/Fabric 模组写操作".into(),
+            ui_text!("errors.onlyNeoForgeAndFabricWritesSupported").into(),
         ));
     }
     if !issues.is_empty() {
         impacts.push(compatibility::impact(
             "JAR_METADATA_UNKNOWN",
             ImpactLevel::Unknown,
-            format!("部分嵌套元数据尚未确认：{}", issues.join("、")),
+            format!(
+                ui_text!("errors.unconfirmedNestedMetadata"),
+                detail = issues.join("、")
+            ),
         ));
     }
 }

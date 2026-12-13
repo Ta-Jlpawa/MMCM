@@ -43,7 +43,10 @@ pub fn export_plan(
     let mut ids = BTreeSet::new();
     for file in sources {
         if !ids.insert(&file.id) {
-            return Err(error("packCollision", "重复的导出条目"));
+            return Err(error(
+                "packCollision",
+                ui_text!("errors.duplicateExportEntry"),
+            ));
         }
         let path = modpack::content_path(&file.path)?;
         if file.bytes > modpack::MAX_FILE
@@ -53,7 +56,10 @@ pub fn export_plan(
                 .as_deref()
                 .is_some_and(|h| modpack::valid_hash(h, 64))
         {
-            return Err(error("integrity", "导出文件没有完整来源快照"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.missingExportSourceSnapshot"),
+            ));
         }
         let reference = if mode == PackModMode::Embedded
             || !file.is_mod
@@ -72,17 +78,26 @@ pub fn export_plan(
             if file.is_mod && mode == PackModMode::References {
                 return Err(error(
                     "packReference",
-                    format!("该文件不能生成所选格式的准确启用引用：{path}"),
+                    format!(
+                        ui_text!("errors.cannotCreateAnExactEnabledReferenceFor"),
+                        path = path
+                    ),
                 ));
             }
             if file.redistribution == Some(false) {
                 return Err(error(
                     "distributionRestricted",
-                    format!("已知平台分发限制禁止嵌入：{path}"),
+                    format!(
+                        ui_text!("errors.platformDistributionPolicyProhibitsEmbedding"),
+                        path = path
+                    ),
                 ));
             }
             if file.is_mod && file.redistribution.is_none() {
-                warnings.push(format!("未确认重新分发许可：{path}"));
+                warnings.push(format!(
+                    ui_text!("errors.redistributionPermissionUnconfirmed"),
+                    path = path
+                ));
             }
             PackFileSource::Embedded {
                 entry_index: files.len() as u32,
@@ -166,7 +181,7 @@ pub fn finalize_paths(files: Vec<PackFile>) -> Result<Vec<PackFile>> {
             if previous.path != file.path || previous.layer == file.layer {
                 return Err(error(
                     "packCollision",
-                    format!("目标文件存在歧义：{}", file.path),
+                    format!(ui_text!("errors.ambiguousTarget"), path = file.path),
                 ));
             }
             if previous.layer > file.layer {
@@ -180,14 +195,17 @@ pub fn finalize_paths(files: Vec<PackFile>) -> Result<Vec<PackFile>> {
     let size = files
         .iter()
         .try_fold(0u64, |sum, f| sum.checked_add(f.size.unwrap_or(0)))
-        .ok_or_else(|| error("packBudget", "最终内容大小溢出"))?;
+        .ok_or_else(|| error("packBudget", ui_text!("errors.finalSizeOverflow")))?;
     if files.len() > modpack::MAX_ENTRIES
         || size > modpack::MAX_EXPANDED
         || files
             .iter()
             .any(|f| f.size.is_some_and(|n| n > modpack::MAX_FILE))
     {
-        return Err(error("packBudget", "最终内容超过整合包预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.finalContentExceedsModpackLimit"),
+        ));
     }
     Ok(files)
 }
@@ -228,11 +246,14 @@ pub fn missing_report(
         {
             return Err(error(
                 "invalidDecision",
-                "缺失清单只能记录本次确认跳过的模组",
+                ui_text!("errors.onlyConfirmedSkipsCanBeListedAs"),
             ));
         }
         if !can_skip_mod_download(&item.reason_code) {
-            return Err(error("invalidDecision", "该错误不允许跳过模组"));
+            return Err(error(
+                "invalidDecision",
+                ui_text!("errors.thisErrorCannotBeSkipped"),
+            ));
         }
     }
     Ok(Some(

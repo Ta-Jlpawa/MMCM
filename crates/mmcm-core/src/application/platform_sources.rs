@@ -20,10 +20,12 @@ impl PlatformSources {
         downloading: bool,
         mut request: impl FnMut(&dyn ModProvider) -> RemoteResult<T>,
     ) -> RemoteResult<T> {
-        let settings = *self
-            .settings
-            .lock()
-            .map_err(|_| RemoteError::new("internal", "下载源设置不可用"))?;
+        let settings = *self.settings.lock().map_err(|_| {
+            RemoteError::new(
+                "internal",
+                ui_text!("errors.downloadPreferencesUnavailable"),
+            )
+        })?;
         cancelled(cancel)?;
         let mut failures = Vec::new();
         for source in settings.ordered_for(self.platform) {
@@ -66,7 +68,10 @@ impl PlatformSources {
         Err(RemoteError::new(
             code,
             if downloading {
-                format!("缺失模组，适用的下载源均不可用。\n{detail}")
+                format!(
+                    ui_text!("errors.missingModNoApplicableSourcesAvailableN"),
+                    detail = detail
+                )
             } else {
                 detail
             },
@@ -81,7 +86,10 @@ impl PlatformSources {
         match self.run(cancel, false, |provider| {
             let result = request(provider)?;
             if result.is_empty() {
-                Err(RemoteError::new("notFound", "该来源没有找到匹配项"))
+                Err(RemoteError::new(
+                    "notFound",
+                    ui_text!("errors.noMatchFromThisSource"),
+                ))
             } else {
                 Ok(result)
             }
@@ -96,8 +104,8 @@ pub(super) fn source_disabled(platform: ModPlatform) -> RemoteError {
     RemoteError::new(
         "sourceDisabled",
         match platform {
-            ModPlatform::Modrinth => "Modrinth 官方和 MCIM 下载源均已关闭，请在设置中开启其中一项",
-            ModPlatform::Curseforge => "CurseForge 和 MCIM 下载源均已关闭，请在设置中开启其中一项",
+            ModPlatform::Modrinth => ui_text!("errors.enableModrinthOrMCIMInSettings"),
+            ModPlatform::Curseforge => ui_text!("errors.enableCurseForgeOrMCIMInSettings"),
         },
     )
 }
@@ -237,7 +245,7 @@ impl ModProvider for PlatformSources {
     ) -> RemoteResult<()> {
         Err(RemoteError::new(
             "invalid",
-            "平台下载需要固定项目和文件标识",
+            ui_text!("errors.platformDownloadRequiresProjectAndFileIDs"),
         ))
     }
 }

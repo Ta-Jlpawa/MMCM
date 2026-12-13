@@ -50,7 +50,12 @@ impl ImportArchive {
         progress: impl FnMut(u64, u64),
     ) -> Result<(fs::File, String)> {
         let mut file = files::open(&self.path)?;
-        let changed = || error("sourceChanged", "整合包来源文件已变化，请重新选择");
+        let changed = || {
+            error(
+                "sourceChanged",
+                ui_text!("errors.modpackSourceChangedSelectAgain"),
+            )
+        };
         if let SourceProof::Stamp(expected) = &self.proof
             && &files::FileStamp::read(&file)? != expected
         {
@@ -94,7 +99,7 @@ impl DirectorySnapshot {
                 let name = entry
                     .path()
                     .strip_prefix(root)
-                    .map_err(|_| error("packPath", "来源目录越界"))?
+                    .map_err(|_| error("packPath", ui_text!("errors.sourceFolderOutOfBounds")))?
                     .to_string_lossy()
                     .replace('\\', "/");
                 if prefix.is_some_and(|p| !super::export::selectable(&format!("{p}/{name}"))) {
@@ -102,7 +107,10 @@ impl DirectorySnapshot {
                 }
                 modpack::relative(&name)?;
                 if metadata.file_type().is_symlink() {
-                    return Err(error("packPath", "不能导出符号链接"));
+                    return Err(error(
+                        "packPath",
+                        ui_text!("errors.cannotExportSymbolicLinks"),
+                    ));
                 }
                 if metadata.is_dir() {
                     directories.push(name);
@@ -112,7 +120,7 @@ impl DirectorySnapshot {
                     files.push(name);
                 }
                 if directories.len() + files.len() > modpack::MAX_ENTRIES {
-                    return Err(error("packBudget", "来源条目超出预算"));
+                    return Err(error("packBudget", ui_text!("errors.tooManySourceEntries")));
                 }
             }
         }
@@ -128,7 +136,10 @@ impl DirectorySnapshot {
     pub fn verify(&self, cancel: &AtomicBool) -> Result<()> {
         let actual = Self::scan(&self.root, self.prefix.as_deref(), cancel)?;
         if actual.files != self.files || actual.directories != self.directories {
-            return Err(error("sourceChanged", "导出期间来源目录内容发生变化"));
+            return Err(error(
+                "sourceChanged",
+                ui_text!("errors.sourceContentsChangedDuringExport"),
+            ));
         }
         Ok(())
     }
@@ -144,12 +155,12 @@ impl OutputSnapshot {
     pub fn capture(path: &Path, cancel: &AtomicBool) -> Result<Self> {
         let parent = path
             .parent()
-            .ok_or_else(|| error("packPath", "输出目录无效"))?;
+            .ok_or_else(|| error("packPath", ui_text!("errors.invalidOutputFolder")))?;
         let _guard = crate::storage::platform::directory_guard(parent)?;
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
-            .ok_or_else(|| error("packPath", "输出文件名无效"))?;
+            .ok_or_else(|| error("packPath", ui_text!("errors.invalidOutputFileName")))?;
         super::environment::component(name)?;
         let path = fs::canonicalize(parent)?.join(name);
         if path.exists() {
@@ -179,7 +190,10 @@ impl OutputSnapshot {
                 _ => true,
             }
         {
-            return Err(error("outputChanged", "输出文件已变化，请重新确认覆盖"));
+            return Err(error(
+                "outputChanged",
+                ui_text!("errors.outputChangedConfirmReplacementAgain"),
+            ));
         }
         Ok(())
     }
@@ -196,22 +210,31 @@ pub fn export(
 ) -> Result<()> {
     let (manifest_name, manifest) = modpack::manifest(pack)?;
     if output.previous.is_some() && !overwrite {
-        return Err(error("overwriteRequired", "输出包已存在，需要确认替换"));
+        return Err(error(
+            "overwriteRequired",
+            ui_text!("errors.outputExistsConfirmReplacement"),
+        ));
     }
     for tree in trees {
         if output.path.starts_with(&tree.root) {
-            return Err(error("packPath", "输出包不能位于导出来源树内"));
+            return Err(error(
+                "packPath",
+                ui_text!("errors.outputCannotBeInsideExportSource"),
+            ));
         }
     }
     for source in sources.values() {
         if fs::canonicalize(&source.path)? == output.path {
-            return Err(error("packPath", "输出包不能覆盖导出来源"));
+            return Err(error(
+                "packPath",
+                ui_text!("errors.outputCannotOverwriteExportSource"),
+            ));
         }
     }
     let parent = output
         .path
         .parent()
-        .ok_or_else(|| error("packPath", "输出目录无效"))?;
+        .ok_or_else(|| error("packPath", ui_text!("errors.invalidOutputFolder")))?;
     let _parent_guard = crate::storage::platform::directory_guard(parent)?;
     output.verify(cancel)?;
     let total = pack
@@ -219,7 +242,7 @@ pub fn export(
         .iter()
         .filter(|f| matches!(f.source, PackFileSource::Embedded { .. }))
         .try_fold(0u64, |n, f| n.checked_add(f.size.unwrap_or(0)))
-        .ok_or_else(|| error("packBudget", "导出文件大小溢出"))?;
+        .ok_or_else(|| error("packBudget", ui_text!("errors.exportSizeOverflow")))?;
     let reserve = output.path.metadata().map(|m| m.len()).unwrap_or(0);
     check_space(
         parent,
@@ -250,9 +273,12 @@ pub fn export(
         };
         let source = sources
             .get(&entry.id)
-            .ok_or_else(|| error("stalePlan", "导出来源快照已失效"))?;
+            .ok_or_else(|| error("stalePlan", ui_text!("errors.exportSourceSnapshotExpired")))?;
         if entry.size != Some(source.bytes) {
-            return Err(error("sourceChanged", "导出来源大小与计划不一致"));
+            return Err(error(
+                "sourceChanged",
+                ui_text!("errors.sourceSizeDiffersFromExportPlan"),
+            ));
         }
         let mut input = files::open(&source.path)?;
         writer
@@ -278,12 +304,16 @@ pub fn export(
             output: &mut writer,
         };
         let (hashes, size) = files::digest(&mut copying, cancel, &mut |n, _| {
-            progress("压缩整合包", bytes_done + n, total)
+            progress(
+                ui_text!("progress.compressingModpack"),
+                bytes_done + n,
+                total,
+            )
         })?;
         if size != source.bytes || !files::matches(&hashes, &source.hashes) {
             return Err(error(
                 "sourceChanged",
-                format!("导出来源发生变化：{}", entry.path),
+                format!(ui_text!("errors.exportSourceChanged"), path = entry.path),
             ));
         }
         bytes_done += size;
@@ -291,15 +321,19 @@ pub fn export(
     let file = writer.finish().map_err(zip_error)?;
     file.sync_all()?;
     drop(file);
-    progress("校验整合包", 0, 0);
+    progress(ui_text!("progress.verifyingModpack"), 0, 0);
     verify_archive(&archive, pack, sources, cancel)?;
     for tree in trees {
         tree.verify(cancel)?;
     }
     // 后写的文件不能使先前已压缩文件的变化漏过最终复核。
     for source in sources.values() {
-        files::verify(&source.path, &source.hashes, Some(source.bytes), cancel)
-            .map_err(|_| error("sourceChanged", "导出期间来源文件发生变化"))?;
+        files::verify(&source.path, &source.hashes, Some(source.bytes), cancel).map_err(|_| {
+            error(
+                "sourceChanged",
+                ui_text!("errors.sourceChangedDuringExport"),
+            )
+        })?;
     }
     output.verify(cancel)?;
     files::cancelled(cancel)?;
@@ -322,7 +356,7 @@ pub fn export(
         )?;
         output.verify(cancel)?;
     }
-    progress("发布整合包", bytes_done, total);
+    progress(ui_text!("progress.publishingModpack"), bytes_done, total);
     let committed = if output.previous.is_some() {
         crate::storage::platform::replace(&output.path, &archive)
     } else {
@@ -376,7 +410,7 @@ pub fn export(
             let retained = stage.keep();
             let mut e = error(
                 "rollbackIncomplete",
-                "发布失败且无法安全恢复原输出，请保留恢复材料",
+                ui_text!("errors.publishFailedKeepRecoveryFilesOriginalOutput"),
             );
             e.residuals = vec![
                 output.path.display().to_string(),
@@ -400,7 +434,10 @@ fn verify_archive(
         || parsed.environment != pack.environment
         || parsed.files.len() != pack.files.len()
     {
-        return Err(error("integrity", "输出包独立读取检查失败"));
+        return Err(error(
+            "integrity",
+            ui_text!("errors.independentOutputVerificationFailed"),
+        ));
     }
     let mut zip = zip::ZipArchive::new(files::open(path)?).map_err(zip_error)?;
     for file in &pack.files {
@@ -409,13 +446,16 @@ fn verify_archive(
         }
         let source = sources
             .get(&file.id)
-            .ok_or_else(|| error("stalePlan", "来源快照缺失"))?;
+            .ok_or_else(|| error("stalePlan", ui_text!("errors.sourceSnapshotMissing")))?;
         let mut entry = zip
             .by_name(&format!("overrides/{}", file.path))
             .map_err(zip_error)?;
         let (hash, bytes) = files::digest(&mut entry, cancel, &mut |_, _| {})?;
         if bytes != source.bytes || !files::matches(&hash, &source.hashes) {
-            return Err(error("integrity", "输出归档文件摘要不匹配"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.outputArchiveDigestMismatch"),
+            ));
         }
     }
     Ok(())
@@ -432,7 +472,10 @@ pub fn extract(
 ) -> Result<()> {
     let mut input = files::open(archive)?;
     if files::archive_sha256(&mut input, cancel, |_, _| {})? != expected_sha256 {
-        return Err(error("sourceChanged", "整合包来源文件已变化"));
+        return Err(error(
+            "sourceChanged",
+            ui_text!("errors.modpackSourceChanged"),
+        ));
     }
     extract_entries(input, entries, target, cancel, progress)
 }
@@ -448,9 +491,12 @@ pub(super) fn extract_entries(
         .iter()
         .filter(|f| matches!(f.source, PackFileSource::Embedded { .. }))
         .try_fold(0u64, |sum, f| sum.checked_add(f.size.unwrap_or(0)))
-        .ok_or_else(|| error("packBudget", "展开大小溢出"))?;
+        .ok_or_else(|| error("packBudget", ui_text!("errors.extractedSizeOverflow")))?;
     if total > modpack::MAX_EXPANDED {
-        return Err(error("packBudget", "展开大小超出预算"));
+        return Err(error(
+            "packBudget",
+            ui_text!("errors.extractionExceedsLimit"),
+        ));
     }
     let mut done = 0u64;
     let mut targets = BTreeSet::new();
@@ -461,11 +507,17 @@ pub(super) fn extract_entries(
         files::cancelled(cancel)?;
         let path = modpack::content_path(&entry.path)?;
         if !targets.insert(path.to_lowercase()) {
-            return Err(error("packCollision", "重复解压目标"));
+            return Err(error(
+                "packCollision",
+                ui_text!("errors.duplicateExtractionTarget"),
+            ));
         }
         let mut file = zip.by_index(entry_index as usize).map_err(zip_error)?;
         if file.is_dir() || entry.size != Some(file.size()) || file.size() > modpack::MAX_FILE {
-            return Err(error("integrity", "内嵌条目与已确认计划不一致"));
+            return Err(error(
+                "integrity",
+                ui_text!("errors.embeddedEntryDiffersFromPlan"),
+            ));
         }
         let _guards = files::mkdir_parents(target, &path)?;
         let destination = files::child(target, &path)?;
@@ -485,13 +537,19 @@ pub(super) fn extract_entries(
                 }
                 size += n as u64;
                 if size > entry.size.unwrap_or(0) {
-                    return Err(error("integrity", "实际展开量超过条目大小"));
+                    return Err(error(
+                        "integrity",
+                        ui_text!("errors.extractedDataExceedsDeclaredSize"),
+                    ));
                 }
                 output.write_all(&buffer[..n])?;
                 progress(done + size, total);
             }
             if Some(size) != entry.size {
-                return Err(error("integrity", "归档条目不完整"));
+                return Err(error(
+                    "integrity",
+                    ui_text!("errors.incompleteArchiveEntry"),
+                ));
             }
             output.sync_all()?;
             Ok(())
@@ -506,8 +564,14 @@ pub(super) fn extract_entries(
     Ok(())
 }
 fn zip_error(e: zip::result::ZipError) -> CommandError {
-    error("invalidPack", format!("归档读写失败：{e}"))
+    error(
+        "invalidPack",
+        format!(ui_text!("errors.archiveIOFailed"), e = e),
+    )
 }
 fn zip_io_error(e: std::io::Error) -> CommandError {
-    error("integrity", format!("归档内容校验失败：{e}"))
+    error(
+        "integrity",
+        format!(ui_text!("errors.archiveVerificationFailed"), e = e),
+    )
 }

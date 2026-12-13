@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends DropdownValue">
+  import { tr } from "../i18n";
   import { tick } from "svelte";
   import { finishPageMotion } from "./motion";
   import type {
@@ -11,10 +12,10 @@
     value = $bindable(),
     options,
     label,
-    placeholder = "请选择",
+    placeholder,
     searchable = false,
-    searchPlaceholder = "搜索选项…",
-    empty = "未找到匹配选项",
+    searchPlaceholder,
+    empty,
     status = "",
     disabled = false,
     inline = false,
@@ -203,7 +204,7 @@
     class="dropdown-trigger"
     {disabled}
     data-testid={testId}
-    aria-label={onaction ? label : `${label}：${selected?.label || placeholder}`}
+    aria-label={onaction ? label : tr("common.optionLabel", { label, value: selected?.label || placeholder || tr("common.select") })}
     aria-haspopup={onaction ? "menu" : searchable ? "dialog" : "listbox"}
     aria-expanded={opened}
     aria-controls={`${id}-${searchable ? "popup" : "list"}`}
@@ -219,7 +220,7 @@
       }
     }}
   >
-    <span>{selected?.label || placeholder}</span>
+    <span>{selected?.label || placeholder || tr("common.select")}</span>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
   </button>
   <div
@@ -229,7 +230,7 @@
     inert={!opened}
     popover="auto"
     role={searchable ? "dialog" : "presentation"}
-    aria-label={searchable ? `${label}选择` : undefined}
+    aria-label={searchable ? tr("common.choose", { name: label }) : undefined}
     onbeforetoggle={(event) => (opened = (event as ToggleEvent).newState === "open")}
   >
     {#if searchable}
@@ -239,8 +240,8 @@
           value={query}
           type="search"
           role="combobox"
-          aria-label={`搜索${label}`}
-          placeholder={searchPlaceholder}
+          aria-label={tr("common.searchLabel", { category: label })}
+          placeholder={searchPlaceholder ?? tr("common.searchOptions")}
           aria-expanded={opened}
           aria-autocomplete="list"
           aria-controls={`${id}-list`}
@@ -279,7 +280,7 @@
               {#each entries as option (option.value)}{@render optionRow(
                   option,
                 )}
-              {:else}<p class="dropdown-empty">暂无版本</p>{/each}
+              {:else}<p class="dropdown-empty">{tr("common.noVersions")}</p>{/each}
             </div>
           {/if}
         {/each}
@@ -289,7 +290,7 @@
           )}{/each}
       {/if}
       {#if !filtered.some((option) => option.value !== "" && option.value !== null) && (query.trim() || !groups.length)}
-        <p class="dropdown-empty" role="status">{empty}</p>
+        <p class="dropdown-empty" role="status">{empty ?? tr("common.noMatchingOptions")}</p>
       {/if}
     </div>
   </div>

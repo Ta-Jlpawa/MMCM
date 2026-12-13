@@ -1,3 +1,4 @@
+import { tr, setLanguage } from "../i18n";
 import { isTauri } from "@tauri-apps/api/core";
 import { Effect, getCurrentWindow } from "@tauri-apps/api/window";
 import { get, writable } from "svelte/store";
@@ -49,7 +50,7 @@ export function setColorMode(mode: ColorMode) {
     localStorage.setItem(colorModeKey, mode);
     return true;
   } catch {
-    appearanceError.set("显示模式已应用，但无法保存偏好。");
+    appearanceError.set(tr("settings.appearanceAppliedButCouldNotBe"));
     return false;
   }
 }
@@ -81,7 +82,7 @@ export function setBackgroundOpacity(value: number, persist = true) {
     try {
       localStorage.setItem(opacityKey, String(bounded));
     } catch {
-      appearanceError.set("不透明度已应用，但无法保存偏好。");
+      appearanceError.set(tr("settings.opacityAppliedButCouldNotBe"));
       return false;
     }
   }
@@ -116,7 +117,7 @@ export async function setGlass(enabled: boolean, persist = true) {
         localStorage.setItem(preferenceKey, String(enabled));
       } catch {
         appearanceError.set(
-          "外观已应用，但无法保存偏好，下次启动可能恢复默认设置。",
+          tr("settings.appearanceAppliedButCouldNotBeLabel"),
         );
         return false;
       }
@@ -124,7 +125,7 @@ export async function setGlass(enabled: boolean, persist = true) {
     return true;
   } catch {
     glassEnabled.set(persist ? previous : false);
-    appearanceError.set("无法应用窗口背景，请稍后重试。");
+    appearanceError.set(tr("settings.couldNotApplyTheWindowBackground"));
     return false;
   } finally {
     appearanceBusy.set(false);
@@ -137,6 +138,7 @@ export function initializeAppearance() {
 
 // 只登记可恢复的偏好；文件路径和业务数据不会进入重置列表。
 export const resettableSettings = {
+  language: () => setLanguage("system"),
   colorMode: () => setColorMode(appearanceDefaults.colorMode),
   glass: () => setGlass(appearanceDefaults.glass),
   backgroundOpacity: () =>

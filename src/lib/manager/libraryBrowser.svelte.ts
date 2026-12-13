@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { fromStore } from "svelte/store";
 import {
   onlineRevision,
@@ -14,11 +15,11 @@ import type {
 } from "../generated/Library";
 import type { ModDeclaration } from "../generated/Instances";
 export const loaderNames: Record<string, string> = {
-  vanilla: "原版",
+  get vanilla() { return tr("common.vanilla"); },
   fabric: "Fabric",
   forge: "Forge",
   neoForge: "NeoForge",
-  unknown: "未知",
+  get unknown() { return tr("common.unknown"); },
 };
 export function createLibraryBrowser(getData: () => LibraryCatalog) {
   const information = fromStore(fileInformation),
@@ -80,21 +81,21 @@ export function createLibraryBrowser(getData: () => LibraryCatalog) {
     return displayed(f).name || f.name;
   }
   function versions(f: LibraryFile | InstanceFile) {
-    return displayed(f).version || "版本未知";
+    return displayed(f).version || tr("common.unknownVersion");
   }
   function mc(f: LibraryFile | InstanceFile) {
-    return displayed(f).minecraft.join(" / ") || "未声明";
+    return displayed(f).minecraft.join(" / ") || tr("common.notSpecified");
   }
   function loaderText(f: LibraryFile | InstanceFile) {
     return (
       displayed(f)
         .loaders.map((l) => loaderNames[l])
-        .join(" / ") || "未知"
+        .join(" / ") || tr("common.unknown")
     );
   }
   function identities(f: LibraryFile) {
     const known = ids(f.mods);
-    return known.length ? known : [`未知 · ${f.name} · ${f.id.slice(0, 8)}`];
+    return known.length ? known : [tr("common.unknownLabel", { id: f.name, version: f.id.slice(0, 8) })];
   }
   function libraryFile(id: string) {
     return fileById.get(id);
@@ -104,7 +105,7 @@ export function createLibraryBrowser(getData: () => LibraryCatalog) {
     for (const file of libraryFiles) loadOnlineInformation(file.sha256);
   });
   function makeModel(file: LibraryFile) {
-    return { file, display: displayed(file), name: label(file), version: versions(file),
+    return { file, display: displayed(file), name: label(file), version: displayed(file).version,
       search: `${label(file)} ${file.name} ${ids(file.mods).join(" ")} ${ids(file.mods).flatMap((id) => getData().tags[id] || []).join(" ")}`.toLowerCase() };
   }
   const modelCache = new Map<string, { info: unknown; tags: LibraryCatalog["tags"]; value: ReturnType<typeof makeModel> }>();

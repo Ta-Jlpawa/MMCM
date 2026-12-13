@@ -74,7 +74,10 @@ impl DownloadTransport<'_> {
         for _ in 0..6 {
             cancelled(cancel)?;
             if !self.allowed(&url) {
-                return Err(RemoteError::new("restricted", "不受支持的平台下载地址"));
+                return Err(RemoteError::new(
+                    "restricted",
+                    ui_text!("errors.unsupportedDownloadURL"),
+                ));
             }
             #[cfg(feature = "transaction-test-hooks")]
             let request_url = if let Some(origin) = self.test_origin {
@@ -97,14 +100,18 @@ impl DownloadTransport<'_> {
                 range,
             );
             if let Some(key) = self.key.filter(|_| !self.mcim) {
-                let mut header = reqwest::header::HeaderValue::from_str(key)
-                    .map_err(|_| RemoteError::new("invalidApiKey", "API Key 格式无效"))?;
+                let mut header = reqwest::header::HeaderValue::from_str(key).map_err(|_| {
+                    RemoteError::new("invalidApiKey", ui_text!("errors.invalidAPIKeyFormat"))
+                })?;
                 header.set_sensitive(true);
                 request = request.header("x-api-key", header);
             }
-            let response = request
-                .send()
-                .map_err(|_| RemoteError::new("download", "无法开始下载，请检查网络后重试"))?;
+            let response = request.send().map_err(|_| {
+                RemoteError::new(
+                    "download",
+                    ui_text!("errors.cannotStartDownloadCheckYourNetworkAnd"),
+                )
+            })?;
             if !response.status().is_redirection() {
                 return Ok(response);
             }
@@ -112,12 +119,17 @@ impl DownloadTransport<'_> {
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| RemoteError::new("restricted", "下载重定向无效"))?;
+                .ok_or_else(|| {
+                    RemoteError::new("restricted", ui_text!("errors.invalidRedirect"))
+                })?;
             url = url
                 .join(location)
-                .map_err(|_| RemoteError::new("restricted", "下载重定向无效"))?;
+                .map_err(|_| RemoteError::new("restricted", ui_text!("errors.invalidRedirect")))?;
         }
-        Err(RemoteError::new("restricted", "下载重定向次数过多"))
+        Err(RemoteError::new(
+            "restricted",
+            ui_text!("errors.tooManyRedirects"),
+        ))
     }
     pub fn download(
         &self,
@@ -168,9 +180,12 @@ impl DownloadTransport<'_> {
         progress: &mut dyn FnMut(u64, u64),
     ) -> RemoteResult<()> {
         let url = reqwest::Url::parse(&file.url)
-            .map_err(|_| RemoteError::new("restricted", "下载地址无效"))?;
+            .map_err(|_| RemoteError::new("restricted", ui_text!("errors.invalidDownloadURL")))?;
         if file.size == 0 {
-            return Err(RemoteError::new("restricted", "文件大小无效"));
+            return Err(RemoteError::new(
+                "restricted",
+                ui_text!("errors.invalidFileSize"),
+            ));
         }
         crate::application::modpacks::transfer::download(
             target,
@@ -191,7 +206,11 @@ impl DownloadTransport<'_> {
                     404 | 410 => "notFound",
                     _ => "restricted",
                 };
-                Err(RemoteError::new(reason, format!("下载来源返回 HTTP {code}")).into())
+                Err(RemoteError::new(
+                    reason,
+                    format!(ui_text!("errors.downloadSourceReturnedHTTP"), code = code),
+                )
+                .into())
             },
         )
         .map_err(|e| RemoteError::new(&e.code, e.message))
@@ -206,12 +225,18 @@ impl DownloadTransport<'_> {
         timeout: Duration,
     ) -> RemoteResult<()> {
         let url = reqwest::Url::parse(&file.url)
-            .map_err(|_| RemoteError::new("restricted", "下载地址无效"))?;
+            .map_err(|_| RemoteError::new("restricted", ui_text!("errors.invalidDownloadURL")))?;
         if !self.allowed(&url) {
-            return Err(RemoteError::new("restricted", "不受支持的平台下载地址"));
+            return Err(RemoteError::new(
+                "restricted",
+                ui_text!("errors.unsupportedDownloadURL"),
+            ));
         }
         if file.size == 0 || file.size > limit {
-            return Err(RemoteError::new("restricted", "文件大小超出支持范围"));
+            return Err(RemoteError::new(
+                "restricted",
+                ui_text!("errors.unsupportedFileSize"),
+            ));
         }
         let mut last = None;
         for attempt in 0..3 {
@@ -245,8 +270,9 @@ impl DownloadTransport<'_> {
                             return Err(RemoteError::new(
                                 "retryLater",
                                 format!(
-                                    "下载服务暂不可用（HTTP {status}），请在 {} 秒后重试",
-                                    wait.as_secs()
+                                    ui_text!("errors.downloadServiceUnavailableHTTPRetryInSeconds"),
+                                    status = status,
+                                    seconds = wait.as_secs()
                                 ),
                             ));
                         }
@@ -256,13 +282,20 @@ impl DownloadTransport<'_> {
                         code,
                         match code {
                             "invalidApiKey" => {
-                                "CurseForge API Key 认证失败，请在设置中检查密钥".into()
+                                ui_text!("errors.curseforgeAuthenticationFailedCheckYourAPIKey")
+                                    .into()
                             }
-                            "forbidden" if self.mcim => "MCIM 下载被拒绝".into(),
+                            "forbidden" if self.mcim => {
+                                ui_text!("errors.mcimDeniedDownload").into()
+                            }
                             "forbidden" if self.platform == ModPlatform::Curseforge => {
-                                "CurseForge 访问被拒绝，请检查密钥权限或平台限制".into()
+                                ui_text!("errors.curseforgeDeniedAccessCheckKeyPermissionsAnd")
+                                    .into()
                             }
-                            _ => format!("下载请求失败（HTTP {status}），未修改目标"),
+                            _ => format!(
+                                ui_text!("errors.downloadFailedHTTPTargetUnchanged"),
+                                status = status
+                            ),
                         },
                     ));
                 }
@@ -281,18 +314,34 @@ impl DownloadTransport<'_> {
                 loop {
                     cancelled(cancel)?;
                     if started.elapsed() > timeout {
-                        return Err(RemoteError::new("download", "下载超出时间预算，请稍后重试"));
+                        return Err(RemoteError::new(
+                            "download",
+                            ui_text!("errors.downloadTimedOutRetryLater"),
+                        ));
                     }
-                    let n = response
-                        .read(&mut buffer)
-                        .map_err(|e| RemoteError::new("downloadInterrupted", format!("下载中断（已接收 {size}/{} 字节），未修改目标，可重试当前版本。原因：{e}", file.size)))?;
+                    let n = response.read(&mut buffer).map_err(|e| {
+                        RemoteError::new(
+                            "downloadInterrupted",
+                            format!(
+                                ui_text!(
+                                    "errors.downloadInterruptedAfterBytesTargetUnchangedRetry"
+                                ),
+                                size = size,
+                                total = file.size,
+                                e = e
+                            ),
+                        )
+                    })?;
                     if n == 0 {
                         break;
                     }
                     size += n as u64;
                     received = size;
                     if size > file.size {
-                        return Err(RemoteError::new("checksum", "下载大小超出平台声明"));
+                        return Err(RemoteError::new(
+                            "checksum",
+                            ui_text!("errors.downloadExceedsDeclaredSize"),
+                        ));
                     }
                     match expected.algorithm {
                         ChecksumAlgorithm::Sha1 => sha1.update(&buffer[..n]),
@@ -309,7 +358,7 @@ impl DownloadTransport<'_> {
                 if size != file.size {
                     return Err(RemoteError::new(
                         "downloadInterrupted",
-                        "下载不完整，未修改目标，可重试当前版本",
+                        ui_text!("errors.incompleteDownloadTargetUnchangedRetryThisVersion"),
                     ));
                 }
                 if expected.valid()
@@ -319,7 +368,10 @@ impl DownloadTransport<'_> {
                             ChecksumAlgorithm::Sha512 => format!("{:x}", sha512.finalize()),
                         }
                 {
-                    return Err(RemoteError::new("checksum", "下载校验失败，未修改目标"));
+                    return Err(RemoteError::new(
+                        "checksum",
+                        ui_text!("errors.verificationFailedTargetUnchanged"),
+                    ));
                 }
                 Ok(())
             })();
@@ -329,7 +381,12 @@ impl DownloadTransport<'_> {
                     if created && let Err(cleanup) = fs::remove_file(target) {
                         return Err(RemoteError::new(
                             "disk",
-                            format!("{e}；无法清理未完成下载 {}：{cleanup}", target.display()),
+                            format!(
+                                ui_text!("errors.cannotCleanUpPartialDownload"),
+                                e = e,
+                                path = target.display(),
+                                cleanup = cleanup
+                            ),
                         ));
                     }
                     if received > 0 || !matches!(e.code.as_str(), "download" | "rateLimited") {
@@ -342,7 +399,7 @@ impl DownloadTransport<'_> {
                 delay(retry_wait, cancel)?;
             }
         }
-        Err(last.unwrap_or_else(|| RemoteError::new("download", "下载失败")))
+        Err(last.unwrap_or_else(|| RemoteError::new("download", ui_text!("errors.downloadFailed"))))
     }
 }
 fn delay(wait: Duration, cancel: &AtomicBool) -> RemoteResult<()> {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from "../i18n";
   import InfoHint from "../components/InfoHint.svelte";
   import { literal, renderList, replaceSpans, type Field, type Form, type ListItem } from "./configEditing";
   import type { ConfigFormat, ConfigValueKind } from "../generated/Config";
@@ -72,7 +73,7 @@
 {#each groups.slice(0,sectionLimit) as [key,g],n (key)}
   <section>
     <div class="section-heading">
-      <button class="section-toggle file-label" aria-expanded={expanded[key]??n===0} onclick={()=>expanded[key]=!(expanded[key]??n===0)}><span aria-hidden="true">{(expanded[key]??n===0)?"▾":"▸"}</span> {g.path.join(" › ")||"顶层配置"}</button>
+      <button class="section-toggle file-label" aria-expanded={expanded[key]??n===0} onclick={()=>expanded[key]=!(expanded[key]??n===0)}><span aria-hidden="true">{(expanded[key]??n===0)?"▾":"▸"}</span> {g.path.join(" › ")||tr("configEditor.topLevelSettings")}</button>
       {@render hint(g.note,g.path.join("."))}
     </div>
     {#if expanded[key]??n===0}
@@ -89,29 +90,29 @@
               {#each data.slice(page*25,page*25+25) as row,offset}
                 {@const i=page*25+offset}
                 <div class="list-row">
-                  {#if row.kind==="boolean"}<input type="checkbox" role="switch" aria-label={label+" 第 "+(i+1)+" 项"} checked={row.value==="true"} onchange={(e)=>editRow(f,i,String(e.currentTarget.checked))}/>
-                  {:else if row.kind==="string" && /[\r\n]/.test(row.value)}<textarea aria-label={label+" 第 "+(i+1)+" 项"} value={row.value} oninput={(e)=>editRow(f,i,e.currentTarget.value)}></textarea>
-                  {:else}<input aria-label={label+" 第 "+(i+1)+" 项"} inputmode={row.kind==="string"?"text":"decimal"} value={row.value} oninput={(e)=>editRow(f,i,e.currentTarget.value)}/>{/if}
-                  <button aria-label={"删除 "+label+" 第 "+(i+1)+" 项"} onclick={()=>changeRows(f,data.filter((_,j)=>j!==i))}>删除</button>
+                  {#if row.kind==="boolean"}<input type="checkbox" role="switch" aria-label={tr("configEditor.listEntry", { name: label, index: i+1 })} checked={row.value==="true"} onchange={(e)=>editRow(f,i,String(e.currentTarget.checked))}/>
+                  {:else if row.kind==="string" && /[\r\n]/.test(row.value)}<textarea aria-label={tr("configEditor.listEntry", { name: label, index: i+1 })} value={row.value} oninput={(e)=>editRow(f,i,e.currentTarget.value)}></textarea>
+                  {:else}<input aria-label={tr("configEditor.listEntry", { name: label, index: i+1 })} inputmode={row.kind==="string"?"text":"decimal"} value={row.value} oninput={(e)=>editRow(f,i,e.currentTarget.value)}/>{/if}
+                  <button aria-label={tr("configEditor.deleteEntry", { name: label, index: i+1 })} onclick={()=>changeRows(f,data.filter((_,j)=>j!==i))}>{tr("common.delete")}</button>
                 </div>
               {/each}
-              {#if data.length>25}<div class="list-row"><button disabled={page===0} onclick={()=>limits[lid]=page-1}>上一页</button><span>{page+1}/{Math.ceil(data.length/25)}</span><button disabled={(page+1)*25>=data.length} onclick={()=>limits[lid]=page+1}>下一页</button></div>{/if}
+              {#if data.length>25}<div class="list-row"><button disabled={page===0} onclick={()=>limits[lid]=page-1}>{tr("common.previous")}</button><span>{page+1}/{Math.ceil(data.length/25)}</span><button disabled={(page+1)*25>=data.length} onclick={()=>limits[lid]=page+1}>{tr("common.next")}</button></div>{/if}
               <div class="list-row">
-                {#if !data.length}<select aria-label={label+" 新元素类型"} bind:value={listKinds[a.start]}><option value="string">字符串</option><option value="integer">整数</option><option value="float">小数</option><option value="boolean">布尔值</option></select>{/if}
-                <button onclick={()=>append(f)}>添加元素</button>
+                {#if !data.length}<select aria-label={tr("configEditor.newItemType", { name: label })} bind:value={listKinds[a.start]}><option value="string">{tr("configEditor.string")}</option><option value="integer">{tr("configEditor.integer")}</option><option value="float">{tr("configEditor.decimal")}</option><option value="boolean">{tr("configEditor.boolean")}</option></select>{/if}
+                <button onclick={()=>append(f)}>{tr("configEditor.addItem")}</button>
               </div>
             </div>
-          {:else if !f.editable}<span class="muted">请在文本模式中编辑</span>
+          {:else if !f.editable}<span class="muted">{tr("configEditor.editInTextMode")}</span>
           {:else if a.kind==="boolean"}<input type="checkbox" role="switch" aria-label={label} checked={(values[a.start]??a.value)==="true"} onchange={(e)=>setValue(f,String(e.currentTarget.checked))}/>
           {:else if a.kind==="string" && (a.value.includes("\n") || a.value.includes("\r"))}<textarea aria-label={label} value={values[a.start]??a.value} oninput={(e)=>setValue(f,e.currentTarget.value)}></textarea>
           {:else}<input aria-label={label} inputmode={a.kind==="string"?"text":"decimal"} value={values[a.start]??a.value} oninput={(e)=>setValue(f,e.currentTarget.value)}/>{/if}
         </div>
       {/each}
-      {#if g.fields.length>(limits[key]??40)}<button onclick={()=>limits[key]=(limits[key]??40)+40}>显示更多配置项</button>{/if}
+      {#if g.fields.length>(limits[key]??40)}<button onclick={()=>limits[key]=(limits[key]??40)+40}>{tr("configEditor.showMoreSettings")}</button>{/if}
     {/if}
   </section>
-{:else}<p class="muted">此文档尚无可视化配置项，可切换到文本模式添加。</p>{/each}
-{#if groups.length>sectionLimit}<button onclick={()=>sectionLimit+=50}>显示更多小节</button>{/if}
+{:else}<p class="muted">{tr("configEditor.noVisualSettingsYetSwitchTo")}</p>{/each}
+{#if groups.length>sectionLimit}<button onclick={()=>sectionLimit+=50}>{tr("configEditor.showMoreSections")}</button>{/if}
 <style>
   section {border-bottom:1px solid var(--line);padding:3px 0}
   .section-heading,.field-name,.list-row {display:flex;align-items:center;gap:8px}
