@@ -83,7 +83,8 @@ impl PackHttp {
         destination: &Path,
         job: &Job,
         budget: Option<&ModTransfer<'_>>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
+        let mut downloaded = None;
         let PackFileSource::Public { hashes, .. } = &file.source else {
             return Err(error("invalidEntry", ui_text!("errors.fileHasNoPublicURL")));
         };
@@ -94,9 +95,18 @@ impl PackHttp {
             destination,
             job,
             |target, progress| {
-                self.download_public_uncached(file, settings, target, &job.cancel, progress, budget)
+                downloaded = Some(self.download_public_uncached(
+                    file,
+                    settings,
+                    target,
+                    &job.cancel,
+                    progress,
+                    budget,
+                )?);
+                Ok(())
             },
-        )
+        )?;
+        Ok(downloaded)
     }
 
     pub(super) fn download_for_import(
@@ -146,7 +156,7 @@ impl PackHttp {
         result
     }
 
-    fn download_public_uncached(
+    pub(super) fn download_public_uncached(
         &self,
         file: &PackFile,
         settings: DownloadSources,
@@ -154,7 +164,7 @@ impl PackHttp {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64, u64),
         budget: Option<&ModTransfer<'_>>,
-    ) -> Result<()> {
+    ) -> Result<String> {
         let PackFileSource::Public { urls, hashes } = &file.source else {
             return Err(error("invalidEntry", ui_text!("errors.fileHasNoPublicURL")));
         };
@@ -212,7 +222,7 @@ impl PackHttp {
                     continue;
                 }
                 match download(url.as_str(), kind) {
-                    Ok(()) => return Ok(()),
+                    Ok(()) => return Ok(url.into()),
                     Err(e)
                         if super::super::platform_sources::can_try_next(&e.code)
                             || matches!(
@@ -234,16 +244,11 @@ impl PackHttp {
         let mut public_failure = None;
         for url in remaining {
             match download(url, kind) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(url.clone()),
                 Err(e)
                     if matches!(
                         e.code.as_str(),
-                        "integrity"
-                            | "cancelled"
-                            | "io"
-                            | "insufficientSpace"
-                            | "accessDenied"
-                            | "busy"
+                        "cancelled" | "io" | "insufficientSpace" | "accessDenied" | "busy"
                     ) =>
                 {
                     return Err(e);

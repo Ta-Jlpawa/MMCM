@@ -216,7 +216,15 @@ impl ModProvider for PlatformSources {
                 progress(0, file.size);
             }
             started = true;
-            source.download_pack_file_with_budget(reference, file, target, cancel, progress, budget)
+            source
+                .download_pack_file_with_budget(reference, file, target, cancel, progress, budget)
+                .map_err(|mut e| {
+                    // 单个源未给出地址时继续尝试其他已启用的固定文件源。
+                    if e.code == "downloadRestricted" {
+                        e.code = "accessCondition".into();
+                    }
+                    e
+                })
         })
     }
     fn download_file(

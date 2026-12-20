@@ -27,7 +27,20 @@ pub(super) enum Plan {
         archive: ImportArchive,
         pack: PackDefinition,
     },
-    Export(ExportTree),
+    Export(Arc<ExportPreview>),
+}
+
+// 目录扫描只涉及本次导出，释放计划不等待慢盘上的文件操作。
+pub(super) struct ExportPreview {
+    tree: Mutex<ExportTree>,
+    stopped: AtomicBool,
+}
+impl Plan {
+    fn stop_preview(&self) {
+        if let Self::Export(preview) = self {
+            preview.stopped.store(true, Ordering::Release);
+        }
+    }
 }
 struct Record {
     plan: Plan,
@@ -387,7 +400,13 @@ impl PackService {
                     warnings: vec![],
                     blockers: vec![],
                 };
-                (Plan::Export(tree), info)
+                (
+                    Plan::Export(Arc::new(ExportPreview {
+                        tree: Mutex::new(tree),
+                        stopped: AtomicBool::new(false),
+                    })),
+                    info,
+                )
             }
         };
         let mut state = self.state.lock().unwrap();
@@ -414,8 +433,12 @@ impl PackService {
     pub fn estimate(&self, id: &str, selected: &[String]) -> Result<PackEstimate> {
         let mut state = self.state.lock().unwrap();
         let record = record(&mut state, id)?;
-        match &mut record.plan {
-            Plan::Export(tree) => tree.estimate(selected),
+        match &record.plan {
+            Plan::Export(preview) => {
+                let preview = Arc::clone(preview);
+                drop(state);
+                ExportTree::estimate(&preview.tree, selected, &preview.stopped)
+            }
             Plan::Import { pack, .. } => {
                 let mut result = PackEstimate::default();
                 for f in pack
@@ -435,7 +458,11 @@ impl PackService {
         let r = record(&mut s, id)?;
         Ok(match &r.plan {
             Plan::Import { .. } => vec![],
-            Plan::Export(tree) => tree.defaults(),
+            Plan::Export(preview) => {
+                let preview = Arc::clone(preview);
+                drop(s);
+                preview.tree.lock().unwrap().defaults()
+            }
         })
     }
     pub fn page(
@@ -447,8 +474,16 @@ impl PackService {
     ) -> Result<PackEntryPage> {
         let mut s = self.state.lock().unwrap();
         let r = record(&mut s, id)?;
-        match &mut r.plan {
-            Plan::Export(tree) => tree.page(parent, offset, limit),
+        match &r.plan {
+            Plan::Export(preview) => {
+                let preview = Arc::clone(preview);
+                drop(s);
+                preview
+                    .tree
+                    .lock()
+                    .unwrap()
+                    .page(parent, offset, limit, &preview.stopped)
+            }
             Plan::Import { pack, .. } => {
                 if !parent.is_empty() {
                     return Err(error(
@@ -507,6 +542,17 @@ impl PackService {
             if view.0.state != PackState::Ready {
                 return Err(error("stalePlan", ui_text!("errors.planAlreadyExecuted")));
             }
+            if !matches!(
+                (&r.plan, &options),
+                (Plan::Import { .. }, PackExecuteOptions::Import { .. })
+                    | (Plan::Export(_), PackExecuteOptions::Export { .. })
+            ) {
+                return Err(error(
+                    "invalidState",
+                    ui_text!("errors.operationAndPlanTypesDiffer"),
+                ));
+            }
+            r.plan.stop_preview();
             view.0.state = PackState::Inspecting;
             view.0.phase = ui_text!("progress.recheckingPlan").into();
             drop(view);
@@ -562,11 +608,12 @@ impl PackService {
                 super::import::execute(self, job, archive, pack, options)
             }
             (
-                Plan::Export(tree),
+                Plan::Export(preview),
                 PackExecuteOptions::Export {
                     output_selection, ..
                 },
             ) => {
+                let tree = preview.tree.lock().unwrap().clone();
                 let output = self
                     .selected(output_selection, PackPicker::Output)?
                     .output
@@ -651,13 +698,20 @@ impl PackService {
         if s.active.as_deref() == Some(id) {
             return Err(error("busy", ui_text!("errors.waitForCleanupToFinish")));
         }
-        s.plans.remove(id);
+        let removed = s.plans.remove(id);
+        drop(s);
+        if let Some(record) = removed {
+            record.plan.stop_preview();
+        }
         Ok(())
     }
     pub fn shutdown(&self) -> Result<()> {
         let job = {
             let mut s = self.state.lock().unwrap();
             s.closing = true;
+            for record in s.plans.values() {
+                record.plan.stop_preview();
+            }
             s.active
                 .as_ref()
                 .and_then(|id| s.plans.get(id))

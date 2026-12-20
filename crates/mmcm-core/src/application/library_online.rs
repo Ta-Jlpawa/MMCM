@@ -260,6 +260,15 @@ impl OnlineService {
             ModPlatform::Curseforge => self.curseforge.as_ref(),
         })
     }
+    pub(crate) fn modrinth_alternatives(
+        &self,
+        sha1: &str,
+        cancel: &AtomicBool,
+    ) -> OResult<Vec<RemoteVersion>> {
+        self.provider_for(ModPlatform::Modrinth)?
+            .identify(sha1, cancel)
+            .map_err(message)
+    }
     pub fn pack_file(
         &self,
         reference: &FileRef,
@@ -269,19 +278,6 @@ impl OnlineService {
             .provider_for(reference.platform)?
             .pack_file(reference, cancel)
             .map_err(message)?;
-        if let (Some(file), Some(allowed)) = (&result.file, result.redistribution) {
-            let digest = file.digest();
-            if digest.algorithm == ChecksumAlgorithm::Sha1 {
-                self.store()?.put(
-                    &format!(
-                        "pack-distribution:{}:{}",
-                        digest.value.to_lowercase(),
-                        file.size
-                    ),
-                    &allowed,
-                )?;
-            }
-        }
         Ok(result)
     }
     pub fn download_pack_file(
@@ -553,15 +549,7 @@ impl OnlineService {
                 sha512
             }
         } else {
-            let key = format!("fingerprint-v1:{}", hash);
-            let value =
-                if let Some(v) = store.get::<super::file_fingerprint::Fingerprint>(&key, None) {
-                    v
-                } else {
-                    let v = super::file_fingerprint::read(path, hash, cancel).map_err(message)?;
-                    store.put(&key, &v)?;
-                    v
-                };
+            let value = cached_fingerprint(store, path, hash, cancel)?;
             let id = value.murmur2.to_string();
             fingerprint = Some(value);
             id
@@ -867,26 +855,56 @@ pub(crate) struct PackInformation<'a> {
     service: &'a OnlineService,
     store: OnlineStore,
 }
+fn cached_fingerprint(
+    store: &OnlineStore,
+    path: &Path,
+    hash: &str,
+    cancel: &AtomicBool,
+) -> OResult<super::file_fingerprint::Fingerprint> {
+    let key = format!("fingerprint-v1:{hash}");
+    if let Some(value) = store.get(&key, None) {
+        return Ok(value);
+    }
+    let value = super::file_fingerprint::read(path, hash, cancel).map_err(message)?;
+    store.put(&key, &value)?;
+    Ok(value)
+}
+
 impl PackInformation<'_> {
-    pub(crate) fn information(
+    pub(crate) fn cached_version(
         &self,
         hash: &str,
+        platform: ModPlatform,
+    ) -> Option<RemoteVersion> {
+        self.store.platform_info(hash, platform)?.exact
+    }
+    pub(crate) fn saved_reference(&self, key: &str) -> Option<PackFileSource> {
+        self.store.get(key, None)
+    }
+    pub(crate) fn remember(&self, sources: &[(String, PackFileSource)]) {
+        // 引用缓存只是加速项，不能让已提交的导入失败。
+        let _ = self.store.put_many(sources);
+    }
+    pub(crate) fn candidates(
+        &self,
+        hashes: &PackHashes,
         path: &Path,
         platform: ModPlatform,
-        network: bool,
         cancel: &AtomicBool,
-    ) -> OResult<Option<FileOnlineInfo>> {
-        let cached = self.store.platform_info(hash, platform);
-        if !network || cached.as_ref().is_some_and(|i| i.exact.is_some()) {
-            return Ok(cached);
-        }
-        self.service
-            .content_info(hash, path, platform, false, cancel, &self.store)
-    }
-    pub(crate) fn distribution(&self, hashes: &PackHashes, size: u64) -> Option<bool> {
-        hashes.sha1.as_ref().and_then(|hash| {
-            self.store
-                .get(&format!("pack-distribution:{hash}:{size}"), None)
-        })
+    ) -> OResult<Vec<RemoteVersion>> {
+        let provider = self.service.provider_for(platform)?;
+        let identifier = match platform {
+            ModPlatform::Modrinth => hashes.sha512.clone().expect("已计算 SHA-512"),
+            ModPlatform::Curseforge => cached_fingerprint(
+                &self.store,
+                path,
+                hashes.sha256.as_deref().expect("已计算 SHA-256"),
+                cancel,
+            )?
+            .murmur2
+            .to_string(),
+        };
+        // 导出只需确定文件身份，不依赖模组库手动绑定、唯一版本或项目详情查询。
+        provider.identify(&identifier, cancel).map_err(message)
     }
 }

@@ -246,7 +246,6 @@ impl RecentCache {
             kind: saved.kind,
             file: Some(saved.file),
             unavailable: None,
-            redistribution: None,
         })
     }
 

@@ -4,7 +4,7 @@
   import { tooltip } from "../components/tooltip";
   import Dropdown from "../components/Dropdown.svelte";
   import { groupLoaders } from "./selectOptions";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import Modal from "../components/Modal.svelte";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
   import PlatformSettings from "./PlatformSettings.svelte";
@@ -50,6 +50,8 @@
     skipped = $state<string[]>([]),
     choosing = $state(false),
     cancelling = $state(false);
+  let visit = 0;
+  const plan = $derived(session.plan?.importing === (mode === "import") ? session.plan : null);
   const roots = $derived(catalog.gameRoots.filter((r) => r.isolated));
   const selectedRoot = $derived(roots.find((entry) => entry.id === root));
   const locked = $derived(session.running || choosing || session.inspecting);
@@ -75,8 +77,11 @@
   $effect(() => {
     session.estimate();
   });
-  $effect(() => {
-    void session.view?.revision;
+  // 轮询会替换整个快照，仅当任务或待处理问题变化时清空选择。
+  const decisionKey = $derived(importQuestion?.kind === "files" && session.view
+    ? JSON.stringify([session.view.id, session.view.revision]) : "");
+  $effect.pre(() => {
+    void decisionKey;
     skipped = [];
   });
   $effect(() => {
@@ -90,8 +95,18 @@
       void inspectSource();
     }
   });
+  onDestroy(() => {
+    ++visit;
+    if (session.inspecting) void session.clear().catch(console.error);
+  });
   export async function leave() {
     if (committing) return false;
+    ++visit;
+    // 空闲预览同步失效，后台释放句柄。执行中的任务仍等待取消和清理。
+    if (!session.running) {
+      void session.clear().catch(console.error);
+      return true;
+    }
     try {
       await session.clear();
       return true;
@@ -108,7 +123,6 @@
     output = null;
   }
   function form() {
-    const plan = session.plan;
     if (!plan) return;
     title = plan.metadata.name;
     version = plan.metadata.version;
@@ -122,27 +136,29 @@
     output = null;
   }
   async function inspectSource() {
+    if (!active || mode === "import") return;
     if (!source) {
       await session.clear();
       return;
     }
-    await session.inspect(
+    const inspected = await session.inspect(
       mode === "group"
         ? { kind: "group", groupId: source }
         : { kind: "instance", instanceId: source },
     );
-    form();
+    if (inspected && inspected === plan) form();
   }
   async function pickImport() {
+    const current = visit;
     choosing = true;
     try {
       const file = await pickPackFile("import");
-      if (file) {
-        await session.inspect({ kind: "import", selection: file.handle });
-        form();
+      if (file && current === visit && active && mode === "import") {
+        const inspected = await session.inspect({ kind: "import", selection: file.handle });
+        if (inspected && inspected === plan) form();
       }
     } catch (e) {
-      session.error = formatError(e);
+      if (current === visit) session.error = formatError(e);
     } finally {
       choosing = false;
     }
@@ -198,7 +214,7 @@
     }
   }
   async function execute() {
-    if (!session.plan) return;
+    if (!plan) return;
     if (mode === "import")
       await session.start({
         kind: "import",
@@ -221,13 +237,13 @@
         overwrite: output.exists,
       });
   }
-  const choosingContents = $derived(mode !== "import" && !!session.plan && !session.running && !session.view);
+  const choosingContents = $derived(mode !== "import" && !!plan && !session.running && !session.view);
   const exportReady = $derived(
     version.trim() && mc && ["fabric", "forge", "neoForge"].includes(loader) && loaderVersion.trim(),
   );
   const canStart = $derived(
-    !!session.plan &&
-      !session.plan.blockers.length &&
+    !!plan &&
+      !plan.blockers.length &&
       !locked &&
       !session.view &&
       title.trim() &&
@@ -252,21 +268,21 @@
     {#if mode === "import"}
       <section class="pack-source" aria-label={tr("modpacks.modpackFile")}>
         <div>
-          <h2>{session.plan?.metadata.name || tr("modpacks.chooseAModpack")}</h2>
-          {#if session.plan?.sourceDirectory}
-            <p class="path" title={session.plan.sourceDirectory}>{session.plan.sourceDirectory}</p>
+          <h2>{plan?.metadata.name || tr("modpacks.chooseAModpack")}</h2>
+          {#if plan?.sourceDirectory}
+            <p class="path" title={plan.sourceDirectory}>{plan.sourceDirectory}</p>
           {:else}
             <p class="muted">{tr("modpacks.supportsMrpackAndZipWithModrinth")}</p>
           {/if}
         </div>
-        <button class:primary={!session.plan} disabled={locked} onclick={pickImport}>
-          {session.plan ? tr("modpacks.changeFile") : tr("modpacks.chooseModpack")}
+        <button class:primary={!plan} disabled={locked} onclick={pickImport}>
+          {plan ? tr("modpacks.changeFile") : tr("modpacks.chooseModpack")}
         </button>
-        {#if session.plan}
+        {#if plan}
           <dl class="pack-metadata">
-            <div><dt>{tr("modpacks.format")}</dt><dd>{session.plan.format === "modrinth" ? "Modrinth" : "CurseForge"}</dd></div>
-            <div><dt>Minecraft</dt><dd>{session.plan.environment.minecraft}</dd></div>
-            <div><dt>{tr("common.loader")}</dt><dd>{loaderNames[session.plan.environment.loader]} {session.plan.environment.loaderVersion}</dd></div>
+            <div><dt>{tr("modpacks.format")}</dt><dd>{plan.format === "modrinth" ? "Modrinth" : "CurseForge"}</dd></div>
+            <div><dt>Minecraft</dt><dd>{plan.environment.minecraft}</dd></div>
+            <div><dt>{tr("common.loader")}</dt><dd>{loaderNames[plan.environment.loader]} {plan.environment.loaderVersion}</dd></div>
           </dl>
         {/if}
       </section>
@@ -295,18 +311,13 @@
                 }))),
           ]}
         />
-        {#if session.plan?.sourceDirectory}
-          <span class="path" use:tooltip={session.plan.sourceDirectory}>
-            {session.plan.sharedDirectory ? tr("modpacks.sharedDataFolder") : tr("modpacks.source")} · {session.plan.sourceDirectory}
-          </span>
-        {/if}
       </div>
     {/if}
     {#if session.inspecting}<p class="muted" role="status">{tr("progress.checkingSource")}</p>{/if}
     {#if session.error && !problem && !importQuestion}
       <p class="banner error" role="alert">{session.error}</p>
     {/if}
-    {#if session.plan}
+    {#if plan}
       {#if !session.running && !session.view}
         {#if mode === "import"}
           <div class="pack-fields import-fields">
@@ -366,19 +377,19 @@
                   { value: "references", label: tr("modpacks.downloadLinksOnly") },
                 ]}
               />
-              {#if session.plan.environment.minecraft}<label
+              {#if plan.environment.minecraft}<label
                   >{tr("common.mcVersion")}<input readonly value={mc} /></label
                 >{:else}<MinecraftVersionSelect bind:value={mc} />{/if}
               <Dropdown
                 label={tr("common.loader")}
                 bind:value={loader}
-                disabled={session.plan.environment.loader !== "unknown"}
+                disabled={plan.environment.loader !== "unknown"}
                 options={groupLoaders}
               />
               <label
                 >{tr("modpacks.exactLoaderVersion")}<input
                   bind:value={loaderVersion}
-                  readonly={!!session.plan.environment.loaderVersion}
+                  readonly={!!plan.environment.loaderVersion}
                   placeholder={tr("modpacks.enterTheVersionToExport")}
                 /></label
               >
@@ -388,14 +399,14 @@
             </div>
           </details>
         {/if}
-        {#if session.plan.blockers.length}
+        {#if plan.blockers.length}
           <div class="banner error" role="alert">
-            {#each session.plan.blockers as blocker}<p>{uiText(blocker)}</p>{/each}
+            {#each plan.blockers as blocker}<p>{uiText(blocker)}</p>{/each}
           </div>
         {/if}
-        {#if mode === "import" && session.plan.warnings.length}
+        {#if mode === "import" && plan.warnings.length}
           <div class="banner">
-            {#each session.plan.warnings as warning}<p>{uiText(warning)}</p>{/each}
+            {#each plan.warnings as warning}<p>{uiText(warning)}</p>{/each}
           </div>
         {/if}
         {#if mode !== "import"}
@@ -435,11 +446,15 @@
                       ><input
                         type="checkbox"
                         disabled={entry.required || session.inherited(entry.id)}
+                        indeterminate={entry.directory && !session.selected.includes(entry.id)
+                          && !session.inherited(entry.id) && session.selected.some(id => id.startsWith(entry.id + "/"))}
                         checked={entry.required ||
                           session.selected.includes(entry.id) ||
                           session.inherited(entry.id)}
                         onchange={() => session.toggle(entry.id)}
-                      /> <span>{entry.path}</span></label
+                      /> <span>{entry.path === "servers.dat" ? tr("modpacks.serversFile")
+                        : entry.path === "options.txt" ? tr("modpacks.optionsFile") : entry.path}
+                        {#if entry.id.startsWith("fallback:")} · {tr("modpacks.otherFolder")}{/if}</span></label
                     >
                     {#if entry.directory}<button
                         onclick={() => session.browse(entry.id)}>{tr("modpacks.open")}</button
@@ -510,7 +525,7 @@
           <h3>{tr("modpacks.export")}</h3>
           <p>{tr("modpacks.files", { count: question.files, size: bytes(question.bytes) })}</p>
           <p class="path">{question.output}</p>
-          {#if question.warnings.length}<details open>
+          {#if question.warnings.length}<details>
               <summary>{tr("modpacks.warnings", { count: question.warnings.length })}</summary
               >{#each question.warnings as warning}<p class="warning">
                   {uiText(warning)}
@@ -547,7 +562,7 @@
       {/if}
     {/if}
   </div>
-  {#if session.plan && !session.running && !session.view}
+  {#if plan && !session.running && !session.view}
     <footer class="pack-actions">
       {#if mode !== "import"}
         <div class="output-file">
@@ -604,7 +619,11 @@
       {/each}
       {#each importQuestion.missing as missing (missing.id)}
         <label class="pack-issue-option">
-          <input type="checkbox" value={missing.id} bind:group={skipped} disabled={deciding} />
+          <input type="checkbox" checked={skipped.includes(missing.id)} disabled={deciding}
+            onchange={event => {
+              skipped = event.currentTarget.checked
+                ? [...skipped, missing.id] : skipped.filter(id => id !== missing.id);
+            }} />
           <span><strong>{missing.name}{missing.required ? tr("modpacks.requiredLabel") : ""}</strong><small>{uiText(missing.reason)}</small></span>
         </label>
       {/each}
@@ -623,7 +642,7 @@
       {#if importQuestion.missing.length}
         <button class="primary" disabled={deciding || !skipped.length} onclick={() => session.respond({
           kind: "files",
-          skipIds: skipped,
+          skipIds: [...skipped],
           replacements: {},
         })}>{tr("modpacks.skipSelectedMods")}</button>
       {/if}
@@ -752,15 +771,9 @@
     padding: 12px 16px;
   }
   .export-origin { min-width: 0; }
-  .export-origin.compact {
-    display: grid;
-    grid-template-columns: minmax(0, min(50%, 400px)) minmax(0, 1fr);
-    align-items: center;
-    gap: 14px;
-  }
-  .export-origin.compact :global(.dropdown-trigger) { flex: 1; }
-  .export-origin.compact:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
-  .export-origin .path, .pack-tree header .path {
+  .export-origin.compact :global(.dropdown) { display: flex; align-items: center; width: 100%; }
+  .export-origin.compact :global(.dropdown-trigger) { flex: 1; min-width: 0; }
+  .pack-tree header .path {
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;

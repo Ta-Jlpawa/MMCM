@@ -89,13 +89,56 @@ impl DirectorySnapshot {
     fn scan(root: &Path, prefix: Option<&str>, cancel: &AtomicBool) -> Result<Self> {
         let mut files = Vec::new();
         let mut directories = Vec::new();
+        Self::walk(root, prefix, cancel, |name, path, metadata| {
+            if metadata.is_dir() {
+                directories.push(name);
+            } else {
+                files::open(path)?;
+                files.push(name);
+            }
+            Ok(())
+        })?;
+        files.sort();
+        directories.sort();
+        Ok(Self {
+            root: fs::canonicalize(root)?,
+            files,
+            directories,
+            prefix: prefix.map(str::to_owned),
+        })
+    }
+
+    // 预览只汇总目录枚举给出的大小，正式快照仍逐文件检查可读性和文件身份。
+    pub(super) fn estimate(root: &Path, prefix: &str, cancel: &AtomicBool) -> Result<PackEstimate> {
+        let mut result = PackEstimate::default();
+        Self::walk(root, Some(prefix), cancel, |_, _, metadata| {
+            if !metadata.is_dir() {
+                result.files += 1;
+                result.bytes = result
+                    .bytes
+                    .checked_add(metadata.len())
+                    .ok_or_else(|| error("packBudget", ui_text!("errors.selectionSizeOverflow")))?;
+            }
+            Ok(())
+        })?;
+        Ok(result)
+    }
+
+    fn walk(
+        root: &Path,
+        prefix: Option<&str>,
+        cancel: &AtomicBool,
+        mut visit: impl FnMut(String, &Path, &fs::Metadata) -> Result<()>,
+    ) -> Result<()> {
+        let mut count = 0;
         let mut pending = vec![root.to_owned()];
         while let Some(path) = pending.pop() {
             files::cancelled(cancel)?;
             let _guard = crate::storage::platform::directory_guard(&path)?;
             for entry in fs::read_dir(&path)? {
+                files::cancelled(cancel)?;
                 let entry = entry?;
-                let metadata = fs::symlink_metadata(entry.path())?;
+                let metadata = entry.metadata()?;
                 let name = entry
                     .path()
                     .strip_prefix(root)
@@ -112,26 +155,18 @@ impl DirectorySnapshot {
                         ui_text!("errors.cannotExportSymbolicLinks"),
                     ));
                 }
-                if metadata.is_dir() {
-                    directories.push(name);
-                    pending.push(entry.path());
-                } else {
-                    files::open(&entry.path())?;
-                    files.push(name);
-                }
-                if directories.len() + files.len() > modpack::MAX_ENTRIES {
+                count += 1;
+                if count > modpack::MAX_ENTRIES {
                     return Err(error("packBudget", ui_text!("errors.tooManySourceEntries")));
                 }
+                let child = entry.path();
+                if metadata.is_dir() {
+                    pending.push(child.clone());
+                }
+                visit(name, &child, &metadata)?;
             }
         }
-        files.sort();
-        directories.sort();
-        Ok(Self {
-            root: fs::canonicalize(root)?,
-            files,
-            directories,
-            prefix: prefix.map(str::to_owned),
-        })
+        Ok(())
     }
     pub fn verify(&self, cancel: &AtomicBool) -> Result<()> {
         let actual = Self::scan(&self.root, self.prefix.as_deref(), cancel)?;

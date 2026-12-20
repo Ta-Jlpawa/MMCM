@@ -103,12 +103,15 @@ pub async fn pack_entries(
         .map_err(CommandError::internal)?
 }
 #[tauri::command]
-pub fn pack_defaults(
+pub async fn pack_defaults(
     window: WebviewWindow,
     state: State<'_, PackService>,
     id: String,
 ) -> Result<Vec<String>, CommandError> {
-    authorized(&window, &state)?.defaults(&id)
+    let service = authorized(&window, &state)?;
+    tauri::async_runtime::spawn_blocking(move || service.defaults(&id))
+        .await
+        .map_err(CommandError::internal)?
 }
 #[tauri::command]
 pub fn pack_execute(
@@ -146,12 +149,15 @@ pub fn pack_cancel(
     authorized(&window, &state)?.cancel(&id)
 }
 #[tauri::command]
-pub fn pack_release(
+pub async fn pack_release(
     window: WebviewWindow,
     state: State<'_, PackService>,
     id: String,
 ) -> Result<(), CommandError> {
-    authorized(&window, &state)?.release(&id)
+    let service = authorized(&window, &state)?;
+    tauri::async_runtime::spawn_blocking(move || service.release(&id))
+        .await
+        .map_err(CommandError::internal)?
 }
 
 #[tauri::command]

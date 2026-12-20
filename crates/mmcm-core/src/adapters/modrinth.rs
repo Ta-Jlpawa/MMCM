@@ -275,9 +275,10 @@ fn parse_version(v: &Value) -> RemoteResult<RemoteVersion> {
 }
 impl ModProvider for Modrinth {
     fn identify(&self, hash: &str, cancel: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>> {
+        let algorithm = if hash.len() == 40 { "sha1" } else { "sha512" };
         let value = match self.json(
             &["version_file", hash],
-            &[("algorithm", "sha512".into()), ("multiple", "true".into())],
+            &[("algorithm", algorithm.into()), ("multiple", "true".into())],
             cancel,
         ) {
             Err(e) if e.code == "notFound" => return Ok(vec![]),
@@ -288,7 +289,24 @@ impl ModProvider for Modrinth {
         } else {
             vec![value]
         };
-        values.iter().map(parse_version).collect()
+        let mut matches = Vec::new();
+        for mut value in values {
+            // 按 CF 固定摘要跨平台查找时，一个版本中的其他附件不属于候选文件。
+            if algorithm == "sha1"
+                && let Some(files) = value["files"].as_array_mut()
+            {
+                files.retain(|f| {
+                    f["hashes"]["sha1"]
+                        .as_str()
+                        .is_some_and(|h| h.eq_ignore_ascii_case(hash))
+                });
+                if files.is_empty() {
+                    continue;
+                }
+            }
+            matches.push(parse_version(&value)?);
+        }
+        Ok(matches)
     }
     fn versions(
         &self,

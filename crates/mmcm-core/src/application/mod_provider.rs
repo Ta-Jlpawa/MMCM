@@ -56,7 +56,6 @@ pub struct FixedPackFile {
     pub kind: PackContentKind,
     pub file: Option<RemoteFile>,
     pub unavailable: Option<RemoteError>,
-    pub redistribution: Option<bool>,
 }
 pub trait ModProvider: Send + Sync {
     fn ensure_available(&self) -> RemoteResult<()> {

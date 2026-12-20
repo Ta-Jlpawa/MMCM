@@ -13,6 +13,7 @@ mod import;
 pub mod java;
 mod parallel;
 pub mod planning;
+mod references;
 mod progress;
 mod recovery;
 mod repair;

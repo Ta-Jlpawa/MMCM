@@ -40,6 +40,7 @@ pub fn export_plan(
     )?;
     let mut files = Vec::new();
     let mut warnings = Vec::new();
+    let mut embedded = 0;
     let mut ids = BTreeSet::new();
     for file in sources {
         if !ids.insert(&file.id) {
@@ -94,10 +95,7 @@ pub fn export_plan(
                 ));
             }
             if file.is_mod && file.redistribution.is_none() {
-                warnings.push(format!(
-                    ui_text!("errors.redistributionPermissionUnconfirmed"),
-                    path = path
-                ));
+                embedded += 1;
             }
             PackFileSource::Embedded {
                 entry_index: files.len() as u32,
@@ -113,6 +111,12 @@ pub fn export_plan(
             layer: 0,
         });
     }
+    if embedded > 0 {
+        warnings.push(format!(
+            ui_text!("backend.embeddedModsNotice"),
+            count = embedded
+        ));
+    }
     let pack = PackDefinition {
         format,
         metadata,
@@ -125,7 +129,11 @@ pub fn export_plan(
     Ok(pack)
 }
 
-fn usable_reference(format: PackFormat, reference: &ExactReference, file: &ExportFile) -> bool {
+pub(super) fn usable_reference(
+    format: PackFormat,
+    reference: &ExactReference,
+    file: &ExportFile,
+) -> bool {
     if reference.bytes != file.bytes {
         return false;
     }
@@ -217,6 +225,11 @@ pub(super) fn can_skip_mod_download(code: &str) -> bool {
             | "fileNotFound"
             | "notFound"
             | "downloadRestricted"
+            | "accessCondition"
+            | "forbidden"
+            | "missingApiKey"
+            | "invalidApiKey"
+            | "credentialUnreadable"
             | "network"
             | "download"
             | "downloadInterrupted"

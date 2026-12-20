@@ -539,7 +539,10 @@
     "exportSummary": {
       "one": "{count} file selected · Known size {size}",
       "other": "{count} files selected · Known size {size}"
-    }
+    },
+    "serversFile": "Multiplayer servers · servers.dat",
+    "optionsFile": "Game settings · options.txt",
+    "otherFolder": "From alternate game folder"
   },
   "progress": {
     "checkingSource": "Checking source…",
@@ -1634,7 +1637,9 @@
     "curseforgeOfficial": "CurseForge official",
     "addPath": "Add {path}",
     "replacePath": "Replace {path}",
-    "removePath": "Remove {path}"
+    "removePath": "Remove {path}",
+    "embeddedModsNotice": "Embedded local mods: {count}. Check redistribution permissions before sharing.",
+    "lookupFailures": "Platform lookups failed for {count} mods. Originals were included."
   },
   "native": {
     "chooseTheGameFolderContainingModsAnd": "Choose the game folder containing mods and config",

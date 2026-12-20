@@ -391,7 +391,7 @@ fn version(v: &Value) -> RemoteResult<RemoteVersion> {
         size: v["fileLength"].as_u64().unwrap_or(0),
         primary: true,
     };
-    let files = if v["isAvailable"].as_bool() != Some(true)
+    let files = if v["isAvailable"].as_bool() != Some(true) && file.url.is_empty()
         || v["isServerPack"].as_bool() == Some(true)
         || !file.filename.to_ascii_lowercase().ends_with(".jar")
     {
@@ -480,7 +480,7 @@ impl ModProvider for CurseForge {
                 ));
             }
         };
-        let redistribution = project["allowModDistribution"].as_bool();
+        // allowModDistribution 指第三方 API 分发偏好，不是本地文件的再分发许可或固定文件的可用性。
         let mut resolved = FixedPackFile {
             reference: reference.clone(),
             project_name: project["name"]
@@ -490,7 +490,6 @@ impl ModProvider for CurseForge {
             kind,
             file: None,
             unavailable: None,
-            redistribution,
         };
         let response = match self.json(
             Method::GET,
@@ -581,18 +580,7 @@ impl ModProvider for CurseForge {
                 ui_text!("errors.cannotInstallAServerOnlyFileOn"),
             ));
         }
-        if value["isAvailable"].as_bool() != Some(true) {
-            resolved.unavailable = Some(RemoteError::new(
-                "fileNotFound",
-                ui_text!("errors.curseforgeFileNoLongerAvailable"),
-            ));
-        } else if redistribution == Some(false) {
-            resolved.unavailable = Some(RemoteError::new(
-                "downloadRestricted",
-                ui_text!("errors.projectDisallowsThirdPartyDownloads"),
-            ));
-        }
-        // 此阶段只识别元数据；被 overrides 覆盖的引用不需要请求下载地址。
+        // 元数据可见但没有直链的文件在实际下载时再请求 download-url。
         Ok(resolved)
     }
     fn download_pack_file(
@@ -702,7 +690,9 @@ impl ModProvider for CurseForge {
             c,
         )?;
         let d = data(&v)?;
-        if d["isCacheBuilt"].as_bool() != Some(true) {
+        if d["isCacheBuilt"].as_bool() != Some(true)
+            && d["exactMatches"].as_array().is_none_or(Vec::is_empty)
+        {
             return Err(RemoteError::new(
                 "retryLater",
                 ui_text!("errors.curseforgeFingerprintIndexNotReady"),

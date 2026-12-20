@@ -271,7 +271,7 @@ fn run(
         &job.cancel,
         &mut |n, t| job.progress(ui_text!("progress.extractingPackFiles"), n, t),
     )?;
-    acquire(
+    let references = acquire(
         service,
         job,
         target,
@@ -355,6 +355,12 @@ fn run(
             result => break result?,
         }
     };
+    // 只保存通过校验且已提交的引用，跳过项、被覆盖项和未请求过的清单地址不入库。
+    if !references.is_empty()
+        && let Ok(cache) = service.online.export_context()
+    {
+        cache.remember(&references);
+    }
     warnings.extend(installed.warnings);
     Ok(PackOutcome {
         instance_id: Some(id),
@@ -595,7 +601,8 @@ fn acquire(
     remote: &RemoteMap,
     skipped: &mut Vec<MissingPackMod>,
     issues: &mut Vec<ImportIssue>,
-) -> Result<()> {
+) -> Result<Vec<(String, PackFileSource)>> {
+    let mut references = Vec::new();
     let http = &service.http;
     let files: Vec<_> = all
         .iter()
@@ -647,6 +654,7 @@ fn acquire(
                             && files::verify(path, &hashes, file.size, &job.cancel).is_ok()
                     })
                 });
+                let mut downloaded = None;
                 let result = if let Some(path) = local {
                     let copy = |target: &Path, progress: &mut dyn FnMut(u64, u64)| {
                         if file.is_mod {
@@ -679,21 +687,52 @@ fn acquire(
                         job,
                         |destination, progress| {
                             let resolution = &remote[&file.id];
-                            if let Some(e) = &resolution.unavailable {
-                                return Err(e.clone().into());
+                            let result = match &resolution.unavailable {
+                                Some(e) => Err(e.clone().into()),
+                                None => service.online.download_pack_file_with_budget(
+                                    reference,
+                                    resolution.file.as_ref().expect("已确认文件元数据"),
+                                    destination,
+                                    &job.cancel,
+                                    progress,
+                                    mod_budget.as_ref(),
+                                ),
+                            };
+                            let Err(issue) = result else { return Ok(()) };
+                            if !file.is_mod
+                                || !planning::can_skip_mod_download(&issue.code)
+                                || !sources.allows(ModPlatform::Modrinth)
+                            {
+                                return Err(issue);
                             }
-                            service.online.download_pack_file_with_budget(
-                                reference,
-                                resolution.file.as_ref().expect("已确认文件元数据"),
+                            // 固定来源耗尽后仅接受同一 SHA-1、同一大小的公开文件，再同时校验其 SHA-512。
+                            let Some(other) = super::references::alternate_mod(
+                                &service.online,
+                                file,
+                                &hashes,
+                                &job.cancel,
+                            )?
+                            else {
+                                return Err(issue);
+                            };
+                            progress(0, file.size.unwrap_or(0));
+                            let url = http.download_public_uncached(
+                                &other,
+                                sources,
                                 destination,
                                 &job.cancel,
                                 progress,
                                 mod_budget.as_ref(),
-                            )
+                            )?;
+                            if let PackFileSource::Public { hashes, .. } = other.source {
+                                downloaded = Some((url, hashes));
+                            }
+                            Ok(())
                         },
                     )
                 } else {
                     http.download_public(file, sources, &output, job, mod_budget.as_ref())
+                        .map(|url| downloaded = url.map(|url| (url, hashes.clone())))
                 };
                 if result.is_ok() {
                     if let (Some(cache), Some(resolution)) = (http.recent(), remote.get(&file.id)) {
@@ -702,12 +741,24 @@ fn acquire(
                     job.file_completed();
                 }
                 budget.file_finished();
-                Ok((file, hashes, result))
+                Ok((file, hashes, downloaded, result))
             },
         )?;
-        for (file, hashes, result) in results {
+        for (file, hashes, downloaded, result) in results {
             match result {
                 Ok(()) => {
+                    if file.is_mod
+                        && let Some(reference) = super::references::imported(
+                            file,
+                            &hashes,
+                            downloaded,
+                            remote
+                                .get(&file.id)
+                                .is_some_and(|r| r.unavailable.is_none()),
+                        )
+                    {
+                        references.push(reference);
+                    }
                     done.insert(file.id.clone());
                 }
                 Err(e) if e.code == "cancelled" => return Err(e),
@@ -722,7 +773,7 @@ fn acquire(
             }
         }
         if done.len() == files.len() {
-            return Ok(());
+            return Ok(references);
         }
         match handle_file_issues(job, issues, ACQUIRE_PHASE, &missing, errors, replaceable)? {
             PackDecision::Retry => {}

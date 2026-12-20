@@ -1,7 +1,7 @@
 use super::{
     archive::{DirectorySnapshot, ExportSource, OutputSnapshot},
     files,
-    planning::{ExactReference, ExportFile, export_plan},
+    planning::{ExportFile, export_plan},
 };
 use crate::{
     adapters::modpack::{self, Result, error},
@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::{Mutex, atomic::AtomicBool},
 };
 
 #[derive(Clone)]
@@ -31,6 +31,7 @@ pub struct ExportTree {
     children: BTreeMap<String, Vec<String>>,
     pub data_root: Option<PathBuf>,
     mods_root: Option<PathBuf>,
+    alternate_root: Option<PathBuf>,
     pub environment: EnvironmentSpec,
     pub name: String,
     pub shared: bool,
@@ -49,6 +50,7 @@ impl ExportTree {
             children: BTreeMap::new(),
             data_root: None,
             mods_root: None,
+            alternate_root: None,
             environment: EnvironmentSpec {
                 minecraft: String::new(),
                 loader: LoaderKind::Unknown,
@@ -65,10 +67,18 @@ impl ExportTree {
                     .iter()
                     .find(|i| i.id == *instance_id)
                     .ok_or_else(|| error("notFound", ui_text!("errors.instanceNoLongerManaged")))?;
-                let shared = catalog
+                let game = catalog
                     .game_roots
                     .iter()
-                    .find(|r| !r.isolated && r.instance_ids.contains(instance_id));
+                    .find(|r| r.instance_ids.contains(instance_id));
+                let shared = game.filter(|r| !r.isolated);
+                tree.alternate_root = game.map(|r| {
+                    PathBuf::from(if r.isolated {
+                        &r.directory
+                    } else {
+                        &i.directory
+                    })
+                });
                 let root = PathBuf::from(shared.map_or(i.directory.as_str(), |r| &r.directory));
                 tree.shared = shared.is_some();
                 tree.remember(&root)?;
@@ -80,10 +90,11 @@ impl ExportTree {
                     loader: i.environment.loader,
                     loader_version: i.environment.loader_version.clone().unwrap_or_default(),
                 };
-                tree.load("")?;
+                let cancel = AtomicBool::new(false);
+                tree.load("", &cancel)?;
                 tree.add_legacy_disabled(&Path::new(&i.directory).join(".mmcm-disabled"))?;
                 if tree.nodes.contains_key("mods") {
-                    tree.load("mods")?;
+                    tree.load("mods", &cancel)?;
                 }
             }
             PackInspectRequest::Group { group_id } => {
@@ -196,7 +207,8 @@ impl ExportTree {
             .push((path.to_owned(), crate::storage::platform::identity(&guard)?));
         Ok(())
     }
-    fn load(&mut self, parent: &str) -> Result<()> {
+    fn load(&mut self, parent: &str, cancel: &AtomicBool) -> Result<()> {
+        files::cancelled(cancel)?;
         if self.children.contains_key(parent) {
             return Ok(());
         }
@@ -215,6 +227,7 @@ impl ExportTree {
         let _guard = crate::storage::platform::directory_guard(&directory)?;
         let mut candidates = Vec::new();
         for entry in fs::read_dir(&directory)? {
+            files::cancelled(cancel)?;
             let entry = entry?;
             let name = entry
                 .file_name()
@@ -238,9 +251,34 @@ impl ExportTree {
         {
             candidates.push(("mods".into(), mods.clone()));
         }
+        // 有些启动器只隔离模组。优先使用实际游戏目录，仅补充另一登记目录的可选文件。
+        let mut fallback = BTreeSet::new();
+        if parent.is_empty()
+            && let Some(other) = self.alternate_root.clone()
+            && other != directory
+            && other.try_exists()?
+        {
+            for name in PERSONAL_FILES {
+                if candidates
+                    .iter()
+                    .any(|(path, _)| path.eq_ignore_ascii_case(name))
+                {
+                    continue;
+                }
+                let path = other.join(name);
+                if path.is_file() {
+                    if fallback.is_empty() {
+                        self.remember(&other)?;
+                    }
+                    fallback.insert(name);
+                    candidates.push((name.into(), path));
+                }
+            }
+        }
         candidates.sort_by_cached_key(|a| a.0.to_lowercase());
         let mut ids = vec![];
         for (path, source) in candidates {
+            files::cancelled(cancel)?;
             modpack::content_path(&path)?;
             let m = fs::symlink_metadata(&source)?;
             if m.file_type().is_symlink() {
@@ -257,12 +295,25 @@ impl ExportTree {
             let is_mod = mod_file(&path);
             let enabled = !disabled(&path);
             let selected = matches!(
-                path.as_str(),
-                "config" | "defaultconfigs" | "scripts" | "kubejs"
+                path.to_ascii_lowercase().as_str(),
+                "config"
+                    | "defaultconfigs"
+                    | "scripts"
+                    | "kubejs"
+                    | "global_packs"
+                    | "globalpacks"
+                    | "global_data_packs"
+                    | "moonlight-global-datapacks"
+                    | "tacz"
             ) || is_mod && enabled;
+            let id = if fallback.contains(path.as_str()) {
+                format!("fallback:{path}")
+            } else {
+                path.clone()
+            };
             let node = Node {
                 entry: PackEntry {
-                    id: path.clone(),
+                    id: id.clone(),
                     path: path.clone(),
                     category: category(&path).into(),
                     directory: m.is_dir(),
@@ -274,8 +325,8 @@ impl ExportTree {
                 source,
                 saved_hash: None,
             };
-            ids.push(path.clone());
-            self.nodes.insert(path, node);
+            ids.push(id.clone());
+            self.nodes.insert(id, node);
         }
         if self.nodes.len() > modpack::MAX_ENTRIES {
             return Err(error(
@@ -286,8 +337,14 @@ impl ExportTree {
         self.children.insert(parent.into(), ids);
         Ok(())
     }
-    pub fn page(&mut self, parent: &str, offset: usize, limit: usize) -> Result<PackEntryPage> {
-        self.load(parent)?;
+    pub(super) fn page(
+        &mut self,
+        parent: &str,
+        offset: usize,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<PackEntryPage> {
+        self.load(parent, cancel)?;
         let ids = &self.children[parent];
         Ok(PackEntryPage {
             entries: ids
@@ -299,55 +356,64 @@ impl ExportTree {
             total: ids.len() as u32,
         })
     }
-    pub fn estimate(&mut self, ids: &[String]) -> Result<PackEstimate> {
-        let selected = ids
-            .iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(|id| {
-                self.nodes.get(id).cloned().ok_or_else(|| {
-                    error(
-                        "invalidEntry",
-                        ui_text!("errors.selectItemsFromTheCurrentScan"),
-                    )
+    pub(super) fn estimate(
+        tree: &Mutex<Self>,
+        ids: &[String],
+        cancel: &AtomicBool,
+    ) -> Result<PackEstimate> {
+        // 仅在复制选中项时持锁，递归统计不阻塞目录翻页或其他计划。
+        let selected = {
+            let tree = tree.lock().unwrap();
+            files::cancelled(cancel)?;
+            ids.iter()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|id| {
+                    tree.nodes.get(id).cloned().ok_or_else(|| {
+                        error(
+                            "invalidEntry",
+                            ui_text!("errors.selectItemsFromTheCurrentScan"),
+                        )
+                    })
                 })
-            })
-            .collect::<Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>>>()?
+        };
+        let directories: BTreeSet<_> = selected
+            .iter()
+            .filter(|n| n.entry.directory)
+            .map(|n| n.source.as_path())
+            .collect();
         let mut result = PackEstimate::default();
-        let cancel = AtomicBool::new(false);
         for node in &selected {
-            if selected.iter().any(|parent| {
-                parent.entry.directory
-                    && parent.entry.id != node.entry.id
-                    && node.source.starts_with(&parent.source)
-            }) {
+            files::cancelled(cancel)?;
+            if !directories.is_empty()
+                && node
+                    .source
+                    .ancestors()
+                    .skip(1)
+                    .any(|path| directories.contains(path))
+            {
                 continue;
             }
-            if !self.statistics.contains_key(&node.entry.id) {
-                let estimate = if node.entry.directory {
-                    let tree =
-                        DirectorySnapshot::selected(&node.source, &node.entry.path, &cancel)?;
-                    let mut total = 0u64;
-                    for path in &tree.files {
-                        total = total
-                            .checked_add(files::open(&node.source.join(path))?.metadata()?.len())
-                            .ok_or_else(|| {
-                                error("packBudget", ui_text!("errors.selectionSizeOverflow"))
-                            })?;
-                    }
-                    PackEstimate {
-                        files: tree.files.len() as u32,
-                        bytes: total,
-                    }
+            let value = if node.entry.directory {
+                let cached = tree.lock().unwrap().statistics.get(&node.entry.id).cloned();
+                if let Some(value) = cached {
+                    value
                 } else {
-                    PackEstimate {
-                        files: 1,
-                        bytes: node.entry.bytes,
-                    }
-                };
-                self.statistics.insert(node.entry.id.clone(), estimate);
-            }
-            let value = &self.statistics[&node.entry.id];
+                    let value =
+                        DirectorySnapshot::estimate(&node.source, &node.entry.path, cancel)?;
+                    tree.lock()
+                        .unwrap()
+                        .statistics
+                        .insert(node.entry.id.clone(), value.clone());
+                    value
+                }
+            } else {
+                PackEstimate {
+                    files: 1,
+                    bytes: node.entry.bytes,
+                }
+            };
             result.files = result
                 .files
                 .checked_add(value.files)
@@ -476,10 +542,12 @@ impl ExportTree {
                 }
             }
         }
-        let information = online.export_context()?;
+        let information = (*mode != PackModMode::Embedded)
+            .then(|| online.export_context())
+            .transpose()?;
         let mut records = vec![];
         let mut sources = BTreeMap::new();
-        let mut warnings = vec![];
+        let mut lookup_failures = 0;
         for (path, (source, saved_hash)) in items {
             files::cancelled(cancel)?;
             progress(
@@ -514,69 +582,30 @@ impl ExportTree {
                 enabled,
                 is_mod,
                 hashes: hashes.clone(),
-                redistribution: information.distribution(&hashes, bytes),
+                redistribution: None,
                 references: vec![],
             };
-            if is_mod {
-                let platform = match format {
-                    PackFormat::Modrinth => ModPlatform::Modrinth,
-                    PackFormat::Curseforge => ModPlatform::Curseforge,
-                };
-                let lookup = information.information(
-                    hashes.sha256.as_deref().expect("已计算摘要"),
-                    &source,
-                    platform,
-                    *mode != PackModMode::Embedded && enabled,
-                    cancel,
-                );
-                match lookup {
-                    Ok(Some(info)) => {
-                        if let Some(version) = info.exact {
-                            for file in &version.files {
-                                let digest = file.digest();
-                                let proof = match digest.algorithm {
-                                    ChecksumAlgorithm::Sha1 => PackHashes {
-                                        sha1: Some(digest.value),
-                                        ..Default::default()
-                                    },
-                                    ChecksumAlgorithm::Sha512 => PackHashes {
-                                        sha512: Some(digest.value),
-                                        ..Default::default()
-                                    },
-                                };
-                                let reference = match format {
-                                    PackFormat::Modrinth => PackFileSource::Public {
-                                        urls: vec![file.url.clone()],
-                                        hashes: hashes.clone(),
-                                    },
-                                    PackFormat::Curseforge => PackFileSource::Platform {
-                                        reference: version.reference(),
-                                    },
-                                };
-                                record.references.push(ExactReference {
-                                    source: reference,
-                                    bytes: file.size,
-                                    hashes: proof,
-                                });
-                            }
-                        }
-                    }
-                    Err(e) if e.code == "downloadRestricted" => record.redistribution = Some(false),
+            if is_mod
+                && enabled
+                && let Some(info) = &information
+            {
+                match super::references::lookup(info, *format, &record, &source, cancel) {
+                    Ok(Some(reference)) => record.references.push(reference),
+                    Ok(None) => {}
                     Err(e)
                         if *mode == PackModMode::PreferReferences
-                            && matches!(
-                                e.code.as_str(),
-                                "missingApiKey"
-                                    | "network"
-                                    | "rateLimited"
-                                    | "notFound"
-                                    | "sourceDisabled"
-                            ) =>
+                            && (crate::application::platform_sources::can_try_next(&e.code)
+                                || matches!(
+                                    e.code.as_str(),
+                                    "sourceDisabled"
+                                        | "downloadRestricted"
+                                        | "sourcesUnavailable"
+                                        | "invalid"
+                                )) =>
                     {
-                        warnings.push(format!("{path}：{}", e.message))
+                        lookup_failures += 1;
                     }
                     Err(e) => return Err(e),
-                    _ => {}
                 }
             }
             if sources
@@ -597,25 +626,30 @@ impl ExportTree {
             }
             records.push(record);
         }
-        let pack = export_plan(
+        let mut pack = export_plan(
             *format,
             metadata.clone(),
             environment.clone(),
             *mode,
             &records,
         )?;
+        if lookup_failures > 0 {
+            pack.warnings.push(format!(
+                ui_text!("backend.lookupFailures"),
+                count = lookup_failures
+            ));
+        }
         review(&pack)?;
         self.validate_registration()?;
         super::archive::export(
             &pack, &sources, &trees, output, *overwrite, cancel, progress,
         )?;
-        warnings.extend(pack.warnings);
         Ok(PackOutcome {
             instance_id: None,
             output: Some(output.path.display().to_string()),
             java_path: None,
             skipped_mods: vec![],
-            warnings,
+            warnings: pack.warnings,
             residuals: vec![],
             scope: ChangeScope::default(),
         })
@@ -666,6 +700,13 @@ fn registration(
     }
 }
 
+const PERSONAL_FILES: [&str; 4] = [
+    "servers.dat",
+    "options.txt",
+    "optionsof.txt",
+    "optionsshaders.txt",
+];
+
 fn category(path: &str) -> &str {
     match path
         .split('/')
@@ -678,7 +719,7 @@ fn category(path: &str) -> &str {
         "saves" => ui_text!("backend.worlds"),
         "shaderpacks" => ui_text!("backend.shaders"),
         "resourcepacks" => ui_text!("backend.resourcePacks"),
-        "options.txt" | "servers.dat" => ui_text!("backend.personalData"),
+        name if PERSONAL_FILES.contains(&name) => ui_text!("backend.personalData"),
         _ => ui_text!("backend.gameData"),
     }
 }
@@ -693,30 +734,35 @@ pub(super) fn selectable(path: &str) -> bool {
     let lower = path.to_lowercase();
     let root = lower.split('/').next().unwrap_or("");
     modpack::allowed_content(path)
-        && matches!(
-            root,
-            "mods"
-                | "config"
-                | "defaultconfigs"
-                | "scripts"
-                | "kubejs"
-                | "options.txt"
-                | "servers.dat"
-                | "shaderpacks"
-                | "resourcepacks"
-                | "saves"
-                | "distant_horizons_server_data"
-                | "xaero"
-                | "xaerowaypoints"
-                | "xaeroworldmap"
-                | "datapacks"
-                | "global_packs"
-                | "globalpacks"
-                | "resources"
-                | "openloader"
-                | "paxi"
-                | "patchouli_books"
-        )
+        && (PERSONAL_FILES.contains(&lower.as_str())
+            || matches!(
+                root,
+                "mods"
+                    | "config"
+                    | "defaultconfigs"
+                    | "scripts"
+                    | "kubejs"
+                    | "shaderpacks"
+                    | "resourcepacks"
+                    | "saves"
+                    | "distant_horizons_server_data"
+                    | "xaero"
+                    | "xaerowaypoints"
+                    | "xaeroworldmap"
+                    | "datapacks"
+                    | "global_packs"
+                    | "globalpacks"
+                    | "resources"
+                    | "openloader"
+                    | "paxi"
+                    | "patchouli_books"
+                    | "schematics"
+                    | "global_data_packs"
+                    | "moonlight-global-datapacks"
+                    | "fancymenu_data"
+                    | "tacz"
+                    | "crafttweaker"
+            ))
         && lower.split('/').all(|part| {
             !part.starts_with('.')
                 && !matches!(

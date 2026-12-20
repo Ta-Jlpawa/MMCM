@@ -491,7 +491,10 @@
     "imported": "导入完成",
     "skipped": "导入完成，已跳过 {count} 个模组",
     "importSummary": "将导入 {count} 个文件 · 已知大小 {size}",
-    "exportSummary": "已选 {count} 个文件 · 已知大小 {size}"
+    "exportSummary": "已选 {count} 个文件 · 已知大小 {size}",
+    "serversFile": "多人游戏服务器列表 · servers.dat",
+    "optionsFile": "游戏设置 · options.txt",
+    "otherFolder": "来自备用游戏目录"
   },
   "progress": {
     "checkingSource": "正在检查来源…",
@@ -1583,7 +1586,9 @@
     "curseforgeOfficial": "CurseForge 官方",
     "addPath": "新增 {path}",
     "replacePath": "替换 {path}",
-    "removePath": "移除 {path}"
+    "removePath": "移除 {path}",
+    "embeddedModsNotice": "已嵌入 {count} 个本地模组，公开分享前请核实分发许可。",
+    "lookupFailures": "有 {count} 个模组未能完成平台查询，已保留原文件。"
   },
   "native": {
     "chooseTheGameFolderContainingModsAnd": "选择实际游戏目录（包含 mods 与 config）",
