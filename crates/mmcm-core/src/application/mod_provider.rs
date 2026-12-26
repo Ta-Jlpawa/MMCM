@@ -62,6 +62,19 @@ pub trait ModProvider: Send + Sync {
         Ok(())
     }
     fn identify(&self, sha512: &str, cancel: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>>;
+    /// 仅供导出查找候选，调用方仍须逐文件核对完整摘要和大小。
+    fn identify_pack(
+        &self,
+        ids: &[String],
+        cancel: &AtomicBool,
+    ) -> RemoteResult<Vec<RemoteVersion>> {
+        let mut versions = Vec::new();
+        for id in ids {
+            cancelled(cancel)?;
+            versions.extend(self.identify(id, cancel)?);
+        }
+        Ok(versions)
+    }
     fn versions(
         &self,
         project: &str,

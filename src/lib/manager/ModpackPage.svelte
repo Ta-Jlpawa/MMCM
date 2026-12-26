@@ -7,6 +7,7 @@
   import { onDestroy, onMount } from "svelte";
   import Modal from "../components/Modal.svelte";
   import MinecraftVersionSelect from "./MinecraftVersionSelect.svelte";
+  import PackExportStatus from "./PackExportStatus.svelte";
   import PlatformSettings from "./PlatformSettings.svelte";
   import TitleBar from "./TitleBar.svelte";
   import { type ModpackSession, pickPackFile } from "./modpackSession.svelte";
@@ -45,7 +46,8 @@
       "unknown",
     ),
     loaderVersion = $state("");
-  let keyOpen = $state(false),
+  let outputPrompt = $state(false),
+    keyOpen = $state(false),
     issueOpen = $state(false),
     skipped = $state<string[]>([]),
     choosing = $state(false),
@@ -86,7 +88,7 @@
   });
   $effect(() => {
     issueOpen = active && !!(importQuestion || problem);
-    if (!active) keyOpen = false;
+    if (!active) { keyOpen = false; outputPrompt = false; }
   });
   onMount(() => {
     if (initialGroup) {
@@ -99,28 +101,21 @@
     ++visit;
     if (session.inspecting) void session.clear().catch(console.error);
   });
-  export async function leave() {
-    if (committing) return false;
+  export function leave() {
+    if (session.running) return false;
     ++visit;
-    // 空闲预览同步失效，后台释放句柄。执行中的任务仍等待取消和清理。
-    if (!session.running) {
-      void session.clear().catch(console.error);
-      return true;
-    }
-    try {
-      await session.clear();
-      return true;
-    } catch (e) {
-      session.error = formatError(e);
-      return false;
-    }
+    finish();
+    return true;
   }
-  async function switchMode(next: typeof mode) {
-    if (locked || next === mode) return;
-    await session.clear();
-    mode = next;
+  function finish() {
     source = "";
     output = null;
+    void session.clear().catch(console.error);
+  }
+  function switchMode(next: typeof mode) {
+    if (locked || next === mode) return;
+    finish();
+    mode = next;
   }
   function form() {
     if (!plan) return;
@@ -164,15 +159,25 @@
     }
   }
   async function pickOutput() {
+    if (!plan || plan.importing || locked) return false;
+    const current = visit, id = plan.id, selectedFormat = format;
     choosing = true;
+    session.error = "";
     try {
-      const file = await pickPackFile("output", format);
-      if (file) output = file;
+      const file = await pickPackFile("output", { format, name: title, version });
+      if (!file || !active || current !== visit || id !== plan?.id || selectedFormat !== format) return false;
+      output = file;
+      return true;
     } catch (e) {
-      session.error = formatError(e);
+      if (current === visit && id === plan?.id) session.error = formatError(e);
+      return false;
     } finally {
       choosing = false;
     }
+  }
+  async function chooseAndStart() {
+    outputPrompt = false;
+    if (await pickOutput()) await execute();
   }
   async function replacement(id: string) {
     choosing = true;
@@ -214,7 +219,11 @@
     }
   }
   async function execute() {
-    if (!plan) return;
+    if (!canStart || !active) return;
+    if (mode !== "import" && !output) {
+      outputPrompt = true;
+      return;
+    }
     if (mode === "import")
       await session.start({
         kind: "import",
@@ -237,6 +246,12 @@
         overwrite: output.exists,
       });
   }
+  const showingExport = $derived(plan && !plan.importing && (session.running || !!session.view));
+  const modModes = $derived([
+    { value: "preferReferences", label: tr("modpacks.preferLinksEmbedRemainingFiles") },
+    { value: "embedded", label: tr("modpacks.embedAllFiles") },
+    { value: "references", label: tr("modpacks.downloadLinksOnly") },
+  ] as const);
   const choosingContents = $derived(mode !== "import" && !!plan && !session.running && !session.view);
   const exportReady = $derived(
     version.trim() && mc && ["fabric", "forge", "neoForge"].includes(loader) && loaderVersion.trim(),
@@ -249,11 +264,20 @@
       title.trim() &&
       (mode === "import"
         ? root && directoryId.trim()
-        : output && exportReady),
+        : exportReady),
   );
 </script>
 
 <section class="pack-page" class:export-layout={choosingContents}>
+  {#if showingExport}
+    <PackExportStatus
+      {session} {title} {version} {format} {bytes} {deciding} {cancelling}
+      minecraft={mc ?? ""} loader={loaderNames[loader]} {loaderVersion}
+      modMode={modModes.find(item => item.value === modMode)?.label ?? ""}
+      destination={output?.path ?? ""}
+      oncancel={cancelOperation} onfinish={finish} onerror={() => (issueOpen = true)}
+    />
+  {:else}
   <div class="pack-modes" aria-label={tr("modpacks.modpackActions")}>
     {#each [["import", tr("modpacks.importModpack")], ["instance", tr("modpacks.exportInstance")], ["group", tr("modpacks.exportGroup")]] as [key, label]}
       <button
@@ -368,17 +392,10 @@
               <Dropdown
                 label={tr("modpacks.modFiles")}
                 bind:value={modMode}
-                options={[
-                  {
-                    value: "preferReferences",
-                    label: tr("modpacks.preferLinksEmbedRemainingFiles"),
-                  },
-                  { value: "embedded", label: tr("modpacks.embedAllFiles") },
-                  { value: "references", label: tr("modpacks.downloadLinksOnly") },
-                ]}
+                options={[...modModes]}
               />
               {#if plan.environment.minecraft}<label
-                  >{tr("common.mcVersion")}<input readonly value={mc} /></label
+                  >{tr("common.mcVersion")}<input disabled value={mc} /></label
                 >{:else}<MinecraftVersionSelect bind:value={mc} />{/if}
               <Dropdown
                 label={tr("common.loader")}
@@ -389,7 +406,7 @@
               <label
                 >{tr("modpacks.exactLoaderVersion")}<input
                   bind:value={loaderVersion}
-                  readonly={!!plan.environment.loaderVersion}
+                  disabled={!!plan.environment.loaderVersion}
                   placeholder={tr("modpacks.enterTheVersionToExport")}
                 /></label
               >
@@ -521,25 +538,6 @@
           </div>
         {/if}
       </section>
-      {#if question?.kind === "export"}<div class="decision">
-          <h3>{tr("modpacks.export")}</h3>
-          <p>{tr("modpacks.files", { count: question.files, size: bytes(question.bytes) })}</p>
-          <p class="path">{question.output}</p>
-          {#if question.warnings.length}<details>
-              <summary>{tr("modpacks.warnings", { count: question.warnings.length })}</summary
-              >{#each question.warnings as warning}<p class="warning">
-                  {uiText(warning)}
-                </p>{/each}
-            </details>{/if}<button
-            class="primary"
-            disabled={deciding}
-            onclick={() => session.respond({ kind: "export" })}
-            >{question.overwrite ? tr("modpacks.replaceAndExport") : tr("modpacks.export")}</button
-          >
-          <div class="toolbar">
-            <button disabled={deciding} onclick={cancelOperation}>{tr("common.cancelOperation")}</button>
-          </div>
-        </div>{/if}
       {#if !session.running}
         <div class="pack-result">
           {#if session.view.outcome}
@@ -552,11 +550,7 @@
           {/each}
           <div class="toolbar">
             {#if problem}<button onclick={() => (issueOpen = true)}>{tr("modpacks.viewError")}</button>{/if}
-            <button onclick={async () => {
-              await session.clear();
-              source = "";
-              output = null;
-            }}>{tr("modpacks.finish")}</button>
+            <button onclick={finish}>{tr("modpacks.finish")}</button>
           </div>
         </div>
       {/if}
@@ -572,11 +566,20 @@
       {/if}
       <p class="muted">{tr(mode === "import" ? "modpacks.importSummary" : "modpacks.exportSummary", { count: session.estimateValue.files, size: bytes(session.estimateValue.bytes) })}</p>
       <button class="primary" disabled={!canStart} onclick={execute}>
-        {mode === "import" ? tr("common.import") : tr("modpacks.reviewExport")}
+        {mode === "import" ? tr("common.import") : tr("modpacks.startExport")}
       </button>
     </footer>
   {/if}
+  {/if}
 </section>
+
+<Modal bind:open={outputPrompt} title={tr("modpacks.outputFile")} windowTitlebar={packWindowBar}>
+  <p>{tr("modpacks.missingOutput")}</p>
+  <div class="dialog-actions">
+    <button onclick={() => (outputPrompt = false)}>{tr("common.exit")}</button>
+    <button class="primary" onclick={chooseAndStart}>{tr("modpacks.chooseOutput")}</button>
+  </div>
+</Modal>
 
 <Modal
   bind:open={issueOpen}
@@ -761,7 +764,6 @@
     margin: 0.1rem 0;
   }
   .pack-tree,
-  .decision,
   .pack-status,
   .pack-result,
   .import-fields {
@@ -807,7 +809,20 @@
     overflow-wrap: anywhere;
   }
   .export-settings summary .warning { color: var(--warn); }
-  .export-settings .pack-fields { padding: 12px 0 4px; }
+  .export-settings .pack-fields {
+    padding: 12px 0 4px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  }
+  .export-settings input:disabled,
+  .export-settings :global(.dropdown-trigger:disabled) {
+    color: var(--muted);
+    -webkit-text-fill-color: currentColor;
+    background: var(--hover);
+    border-color: var(--line);
+    opacity: 1;
+    cursor: not-allowed;
+    user-select: none;
+  }
   .pack-tree {
     display: flex;
     flex-direction: column;

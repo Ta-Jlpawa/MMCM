@@ -76,6 +76,15 @@ impl Modrinth {
         query: &[(&str, String)],
         cancel: &AtomicBool,
     ) -> RemoteResult<Value> {
+        self.request_json(path, query, None, cancel)
+    }
+    fn request_json(
+        &self,
+        path: &[&str],
+        query: &[(&str, String)],
+        body: Option<&Value>,
+        cancel: &AtomicBool,
+    ) -> RemoteResult<Value> {
         let base = if self.mirror {
             "https://mod.mcimirror.top/modrinth/v2/"
         } else {
@@ -103,11 +112,11 @@ impl Modrinth {
                 crate::storage::diagnostics::count(&crate::storage::diagnostics::API_RETRIES, 1);
             }
             // 元数据有严格大小和整体等待预算；不用于较大的 CDN 文件下载。
-            let response = self
-                .client
-                .get(url.clone())
-                .timeout(Duration::from_secs(30))
-                .send();
+            let request = match body {
+                Some(body) => self.client.post(url.clone()).json(body),
+                None => self.client.get(url.clone()),
+            };
+            let response = request.timeout(Duration::from_secs(30)).send();
             if let Ok(response) = &response {
                 self.budget
                     .observe(response.status().as_u16(), response.headers());
@@ -307,6 +316,20 @@ impl ModProvider for Modrinth {
             matches.push(parse_version(&value)?);
         }
         Ok(matches)
+    }
+    fn identify_pack(
+        &self,
+        hashes: &[String],
+        cancel: &AtomicBool,
+    ) -> RemoteResult<Vec<RemoteVersion>> {
+        let body = serde_json::json!({"hashes": hashes, "algorithm":"sha512"});
+        let response = self.request_json(&["version_files"], &[], Some(&body), cancel)?;
+        // 只接收本批次请求的键。缺项或格式不完整的项由导出流程单独复查。
+        Ok(hashes
+            .iter()
+            .filter_map(|hash| response.get(hash))
+            .filter_map(|value| parse_version(value).ok())
+            .collect())
     }
     fn versions(
         &self,

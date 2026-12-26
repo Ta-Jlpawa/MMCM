@@ -201,6 +201,16 @@ impl ModProvider for SharedQueries {
             _ => unreachable!(),
         }
     }
+    fn identify_pack(&self, ids: &[String], c: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>> {
+        let ids = ids.to_owned();
+        let key = format!("pack-hashes:{}", serde_json::json!(ids));
+        match self.query(key, c, move |p, c| {
+            p.identify_pack(&ids, c).map(Value::Versions)
+        })? {
+            Value::Versions(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
     fn versions(
         &self,
         project: &str,

@@ -20,8 +20,13 @@ const terminal = (view: PackProgress) =>
   ["completed", "cancelled", "failed"].includes(view.state);
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
-export const pickPackFile = (kind: PackPicker, format?: PackFormat) =>
-  invoke<PackSelection | null>("pack_pick", { kind, format: format ?? null });
+export const pickPackFile = (kind: PackPicker, output?: { format: PackFormat; name: string; version: string }) =>
+  invoke<PackSelection | null>("pack_pick", {
+    kind,
+    format: output?.format ?? null,
+    name: output?.name ?? null,
+    version: output?.version ?? null,
+  });
 
 export class ModpackSession {
   plan = $state<PackInspection | null>(null);
@@ -31,6 +36,8 @@ export class ModpackSession {
   offset = $state(0);
   selected = $state<string[]>([]);
   estimateValue = $state<PackEstimate>({ files: 0, bytes: 0 });
+  taskName = $state("");
+  exportSummary = $state<PackEstimate | null>(null);
   private estimateKey = "";
   private estimating: string | null = null;
   private estimateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +89,10 @@ export class ModpackSession {
       (view.revision < this.view.revision || terminal(this.view))
     )
       return;
+    if (view.question?.kind === "export" && view.revision !== this.view?.revision) {
+      const { files, bytes } = view.question;
+      this.exportSummary = { files, bytes };
+    }
     this.view = view;
   }
   constructor(private changed: (scope: ChangeScope) => Promise<void>) {}
@@ -156,6 +167,7 @@ export class ModpackSession {
     if (!this.plan || this.running || this.inspecting || this.plan.importing !== (options.kind === "import")) return;
     this.stopEstimate();
     const id = this.plan.id;
+    this.taskName = options.kind === "export" ? options.metadata.name.trim() : this.plan.metadata.name;
     this.running = true;
     this.error = "";
     this.starting = invoke<PackProgress>("pack_execute", { id, options });
@@ -164,9 +176,10 @@ export class ModpackSession {
   }
   private async follow(id: string, starting: Promise<PackProgress>) {
     try {
-      this.view = await starting;
-      while (!terminal(this.view)) {
-        await delay(300);
+      this.accept(await starting);
+      while (this.view && !terminal(this.view)) {
+        // 检查和压缩可能很快，导出进行时提高采样频率，等待确认时仍低频轮询。
+        await delay(!this.plan?.importing && !this.view.question ? 120 : 300);
         try {
           this.accept(await invoke<PackProgress>("pack_snapshot", { id }));
         } catch (e) {
@@ -174,7 +187,7 @@ export class ModpackSession {
           await delay(800);
         }
       }
-      if (this.view.outcome) {
+      if (this.view?.outcome) {
         const outcome = this.view.outcome;
         notify(
           () => outcome.instanceId
@@ -234,6 +247,8 @@ export class ModpackSession {
     this.pendingId = undefined;
     this.plan = null;
     this.view = null;
+    this.taskName = "";
+    this.exportSummary = null;
     this.selected = [];
     this.error = "";
     this.responding = false;

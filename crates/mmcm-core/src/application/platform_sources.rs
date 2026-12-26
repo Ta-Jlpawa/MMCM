@@ -140,6 +140,13 @@ impl ModProvider for PlatformSources {
     fn identify(&self, hash: &str, cancel: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>> {
         self.list(cancel, |source| source.identify(hash, cancel))
     }
+    fn identify_pack(
+        &self,
+        ids: &[String],
+        cancel: &AtomicBool,
+    ) -> RemoteResult<Vec<RemoteVersion>> {
+        self.list(cancel, |source| source.identify_pack(ids, cancel))
+    }
     fn versions(
         &self,
         id: &str,

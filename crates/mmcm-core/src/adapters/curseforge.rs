@@ -679,14 +679,21 @@ impl ModProvider for CurseForge {
         self.credential().map(|_| ())
     }
     fn identify(&self, fingerprint: &str, c: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>> {
-        let fingerprint = fingerprint
-            .parse::<u32>()
-            .map_err(|_| RemoteError::new("invalid", ui_text!("errors.invalidFingerprint")))?;
+        self.identify_pack(&[fingerprint.to_owned()], c)
+    }
+    fn identify_pack(&self, ids: &[String], c: &AtomicBool) -> RemoteResult<Vec<RemoteVersion>> {
+        let fingerprints = ids
+            .iter()
+            .map(|id| {
+                id.parse::<u32>()
+                    .map_err(|_| RemoteError::new("invalid", ui_text!("errors.invalidFingerprint")))
+            })
+            .collect::<RemoteResult<Vec<_>>>()?;
         let v = self.json(
             Method::POST,
             "fingerprints/432",
             &[],
-            Some(json!({"fingerprints":[fingerprint]})),
+            Some(json!({"fingerprints":fingerprints})),
             c,
         )?;
         let d = data(&v)?;

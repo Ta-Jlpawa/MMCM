@@ -447,15 +447,16 @@ impl ExportTree {
             })
     }
 
-    pub fn execute(
+    pub(super) fn execute(
         &self,
         online: &OnlineService,
         options: &PackExecuteOptions,
         output: &OutputSnapshot,
-        cancel: &AtomicBool,
+        job: &super::session::Job,
         progress: &mut dyn FnMut(&str, u64, u64),
         review: &mut dyn FnMut(&PackDefinition) -> Result<()>,
     ) -> Result<PackOutcome> {
+        let cancel = &job.cancel;
         self.validate_registration()?;
         let PackExecuteOptions::Export {
             format,
@@ -518,8 +519,15 @@ impl ExportTree {
                     ui_text!("errors.selectItemsFromTheCurrentScan"),
                 )
             })?;
+            files::cancelled(cancel)?;
             if node.entry.directory {
-                let tree = DirectorySnapshot::selected(&node.source, &node.entry.path, cancel)?;
+                job.export_files(
+                    ui_text!("progress.collectingExportFiles"),
+                    0,
+                    0,
+                    Some(&node.entry.path),
+                );
+                let tree = DirectorySnapshot::enumerate(&node.source, &node.entry.path, cancel)?;
                 for child in &tree.files {
                     let path = format!("{}/{child}", node.entry.path);
                     if selectable(&path) {
@@ -542,26 +550,34 @@ impl ExportTree {
                 }
             }
         }
-        let information = (*mode != PackModMode::Embedded)
-            .then(|| online.export_context())
-            .transpose()?;
-        let mut records = vec![];
+        if items.len() > modpack::MAX_ENTRIES {
+            return Err(error("packBudget", ui_text!("errors.tooManySourceEntries")));
+        }
+        let items: Vec<_> = items.into_iter().collect();
+        let total = items.len();
+        let checked = check_files(
+            &items,
+            job,
+            ui_text!("progress.checkingExportFiles"),
+            |item| &item.0,
+            |(path, (source, saved_hash))| {
+                let mut input = files::open(source)?;
+                let size = input.metadata()?.len();
+                let (hashes, bytes) =
+                    files::export_digest(&mut input, size, cancel, &mut |_, _| {})?;
+                if saved_hash.is_some() && *saved_hash != hashes.sha256 {
+                    return Err(error(
+                        "sourceChanged",
+                        format!(ui_text!("errors.groupFileChanged"), path = path),
+                    ));
+                }
+                Ok((hashes, bytes))
+            },
+        )?;
+        let mut records = Vec::with_capacity(total);
         let mut sources = BTreeMap::new();
-        let mut lookup_failures = 0;
-        for (path, (source, saved_hash)) in items {
+        for ((path, (source, _)), (hashes, bytes)) in items.into_iter().zip(checked) {
             files::cancelled(cancel)?;
-            progress(
-                ui_text!("progress.checkingExportFiles"),
-                records.len() as u64,
-                0,
-            );
-            let (hashes, bytes) = files::hashes(&source, cancel)?;
-            if saved_hash.is_some() && saved_hash != hashes.sha256 {
-                return Err(error(
-                    "sourceChanged",
-                    format!(ui_text!("errors.groupFileChanged"), path = path),
-                ));
-            }
             let is_mod = mod_file(&path);
             let enabled = !disabled(&path);
             let path = if is_mod && path.starts_with("mods/disabled/") {
@@ -575,7 +591,7 @@ impl ExportTree {
             } else {
                 path
             };
-            let mut record = ExportFile {
+            let record = ExportFile {
                 id: path.clone(),
                 path: path.clone(),
                 bytes,
@@ -585,29 +601,6 @@ impl ExportTree {
                 redistribution: None,
                 references: vec![],
             };
-            if is_mod
-                && enabled
-                && let Some(info) = &information
-            {
-                match super::references::lookup(info, *format, &record, &source, cancel) {
-                    Ok(Some(reference)) => record.references.push(reference),
-                    Ok(None) => {}
-                    Err(e)
-                        if *mode == PackModMode::PreferReferences
-                            && (crate::application::platform_sources::can_try_next(&e.code)
-                                || matches!(
-                                    e.code.as_str(),
-                                    "sourceDisabled"
-                                        | "downloadRestricted"
-                                        | "sourcesUnavailable"
-                                        | "invalid"
-                                )) =>
-                    {
-                        lookup_failures += 1;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
             if sources
                 .insert(
                     path.clone(),
@@ -626,6 +619,19 @@ impl ExportTree {
             }
             records.push(record);
         }
+        let lookup_failures = if *mode == PackModMode::Embedded {
+            0
+        } else {
+            super::references::resolve(
+                &online.export_context()?,
+                *format,
+                *mode,
+                &mut records,
+                &sources,
+                job,
+            )?
+        };
+        files::cancelled(cancel)?;
         let mut pack = export_plan(
             *format,
             metadata.clone(),
@@ -778,4 +784,37 @@ pub(super) fn selectable(path: &str) -> bool {
                 && !part.ends_with(".part")
                 && !part.ends_with(".log")
         })
+}
+
+// 只并行处理本地文件。进度和当前路径一起更新，返回顺序与输入一致。
+pub(super) fn check_files<T: Sync, R: Send>(
+    items: &[T],
+    job: &super::session::Job,
+    phase: &str,
+    path: impl Fn(&T) -> &str + Sync,
+    check: impl Fn(&T) -> Result<R> + Sync,
+) -> Result<Vec<R>> {
+    let workers = std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(4);
+    let status = Mutex::new((0usize, BTreeSet::new()));
+    super::parallel::map(items, workers, &job.cancel, |item| {
+        let path = path(item);
+        {
+            let mut state = status.lock().unwrap();
+            state.1.insert(path.to_owned());
+            job.export_files(phase, state.0, items.len(), Some(path));
+        }
+        let result = check(item)?;
+        let mut state = status.lock().unwrap();
+        state.0 += 1;
+        state.1.remove(path);
+        job.export_files(
+            phase,
+            state.0,
+            items.len(),
+            state.1.first().map(String::as_str),
+        );
+        Ok(result)
+    })
 }

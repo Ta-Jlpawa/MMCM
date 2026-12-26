@@ -110,12 +110,32 @@ pub fn digest_limit(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(PackHashes, u64)> {
+    digest_buffered(input, limit, cancel, progress, &mut vec![0; 1024 * 1024])
+}
+
+// 小型配置文件无需为每个文件分配并清零 1 MiB 缓冲区。
+pub(super) fn export_digest(
+    input: &mut impl Read,
+    size: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(PackHashes, u64)> {
+    let capacity = size.clamp(1024, 256 * 1024) as usize;
+    digest_buffered(input, MAX_FILE, cancel, progress, &mut vec![0; capacity])
+}
+
+fn digest_buffered(
+    input: &mut impl Read,
+    limit: u64,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+    buffer: &mut [u8],
+) -> Result<(PackHashes, u64)> {
     let (mut sha1, mut sha256, mut sha512) = (Sha1::new(), Sha256::new(), Sha512::new());
     let mut total = 0u64;
-    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         cancelled(cancel)?;
-        let n = input.read(&mut buffer)?;
+        let n = input.read(buffer)?;
         if n == 0 {
             break;
         }

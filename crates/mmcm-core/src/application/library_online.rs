@@ -885,26 +885,33 @@ impl PackInformation<'_> {
         // 引用缓存只是加速项，不能让已提交的导入失败。
         let _ = self.store.put_many(sources);
     }
+    pub(crate) fn check_source(&self, platform: ModPlatform) -> OResult<()> {
+        self.service.provider_for(platform)?;
+        Ok(())
+    }
+    pub(crate) fn fingerprints(
+        &self,
+        keys: &[String],
+    ) -> OResult<BTreeMap<String, super::file_fingerprint::Fingerprint>> {
+        Ok(self.store.get_many(keys)?)
+    }
+    pub(crate) fn remember_fingerprints(
+        &self,
+        values: &[(String, super::file_fingerprint::Fingerprint)],
+    ) {
+        let _ = self.store.put_many(values);
+    }
     pub(crate) fn candidates(
         &self,
-        hashes: &PackHashes,
-        path: &Path,
         platform: ModPlatform,
+        ids: &[String],
         cancel: &AtomicBool,
     ) -> OResult<Vec<RemoteVersion>> {
         let provider = self.service.provider_for(platform)?;
-        let identifier = match platform {
-            ModPlatform::Modrinth => hashes.sha512.clone().expect("已计算 SHA-512"),
-            ModPlatform::Curseforge => cached_fingerprint(
-                &self.store,
-                path,
-                hashes.sha256.as_deref().expect("已计算 SHA-256"),
-                cancel,
-            )?
-            .murmur2
-            .to_string(),
-        };
-        // 导出只需确定文件身份，不依赖模组库手动绑定、唯一版本或项目详情查询。
-        provider.identify(&identifier, cancel).map_err(message)
+        if let [id] = ids {
+            provider.identify(id, cancel).map_err(message)
+        } else {
+            provider.identify_pack(ids, cancel).map_err(message)
+        }
     }
 }

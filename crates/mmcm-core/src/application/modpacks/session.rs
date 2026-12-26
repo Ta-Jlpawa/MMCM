@@ -132,6 +132,27 @@ impl Job {
         job.0.done_bytes = if total > 0 { bytes.min(total) } else { 0 };
         job.0.total_bytes = (total > 0).then_some(total);
     }
+    pub(super) fn export_files(
+        &self,
+        phase: &str,
+        completed: usize,
+        total: usize,
+        path: Option<&str>,
+    ) {
+        let mut job = self.inner.lock().unwrap();
+        if self.cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let view = &mut job.0;
+        if view.phase != phase {
+            view.phase = phase.into();
+        }
+        view.completed_files = completed as u32;
+        view.total_files = total as u32;
+        view.current_file = path.map(str::to_owned);
+        view.done_bytes = 0;
+        view.total_bytes = None;
+    }
     pub fn files(&self, completed: usize, total: usize) {
         let mut job = self.inner.lock().unwrap();
         job.0.completed_files = completed as u32;
@@ -185,6 +206,10 @@ impl Job {
     pub fn ask(&self, question: PackQuestion) -> Result<PackDecision> {
         let mut job = self.inner.lock().unwrap();
         files::cancelled(&self.cancel)?;
+        if job.0.state == PackState::Packing {
+            job.0.completed_files = 0;
+            job.0.total_files = 0;
+        }
         job.0.state = PackState::AwaitingDecision;
         job.0.revision = job.0.revision.saturating_add(1);
         job.0.question = Some(question);
@@ -625,7 +650,7 @@ impl PackService {
                         &self.online,
                         &options,
                         &output,
-                        &job.cancel,
+                        job,
                         &mut |phase, n, total| {
                             if phase == ui_text!("progress.publishingModpack") {
                                 job.phase(PackState::Committing, phase);

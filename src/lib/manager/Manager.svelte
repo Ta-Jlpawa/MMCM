@@ -253,10 +253,9 @@
   let packPage = $state<ModpackPage>();
   let packGroup = $state("");
   const packSession = new ModpackSession(onlineChanged);
-  const keepPackImport = $derived(
-    !!packSession.plan?.importing && (packSession.running || !!packSession.view),
+  const keepPackTask = $derived(
+    !!packSession.plan && (packSession.running || !!packSession.view || !!(packSession.taskName && packSession.error)),
   );
-  const packExportCommitting = $derived(!keepPackImport && packSession.view?.state === "committing");
   async function startOnline(request: OnlineRequest) {
     onlineRequest = request;
     dialogOpen = false;
@@ -524,7 +523,7 @@
     });
   }
   async function navigate(next: typeof section, exportGroup = "") {
-    if (migrationBlocked || packExportCommitting) return;
+    if (migrationBlocked) return;
     if (editing) {
       editor?.requestExit(() => navigate(next, exportGroup));
       return;
@@ -534,18 +533,18 @@
       finishPageMotion();
       return;
     }
-    if (section === "modpacks" && !keepPackImport && packPage && !(await packPage.leave())) return;
-    if (next === "modpacks" && exportGroup && keepPackImport && packPage) {
-      if (packSession.running) notify(() => tr("operations.waitForTheCurrentImportTo"));
+    if (section === "modpacks" && !keepPackTask && packPage && !packPage.leave()) return;
+    if (next === "modpacks" && exportGroup && keepPackTask && packPage) {
+      if (packSession.running) notify(() => tr("operations.waitForPackTask"));
       else {
-        if (!(await packPage.leave())) return;
+        if (!packPage.leave()) return;
         await tick();
       }
     }
     if (request !== navigationRequest) return;
     const order = Object.keys(titles);
     const direction = order.indexOf(next) < order.indexOf(section) ? -1 : 1;
-    await changePage(overview, direction, keepPackImport, () => {
+    await changePage(overview, direction, keepPackTask, () => {
       if (request !== navigationRequest) return;
       selection.cancel(false);
       packGroup = exportGroup;
@@ -1036,7 +1035,7 @@
         <button
           class:active={section === key}
           aria-current={section === key ? "page" : undefined}
-          disabled={busy || migrationBlocked || packExportCommitting}
+          disabled={busy || migrationBlocked}
           onclick={() => navigate(key)}
         >
           <svg viewBox="0 0 20 20" aria-hidden="true"
@@ -1222,7 +1221,7 @@
           onmessage={notify}
         />
       {/if}
-      {#if section === "modpacks" || keepPackImport}
+      {#if section === "modpacks" || keepPackTask}
         <div class="pack-slot" hidden={section !== "modpacks"}>
           <ModpackPage
             bind:this={packPage}
@@ -1366,25 +1365,32 @@
       </section>
     {/if}
   </main>
-  {#if keepPackImport && section !== "modpacks"}
+  {#if keepPackTask && section !== "modpacks"}
+    {@const importing = packSession.plan?.importing}
     {@const view = packSession.view}
     {@const totalBytes = view?.download ? view.download.totalBytes : view?.totalBytes}
+    {@const checkingFiles = !importing && packSession.running && !view?.question && !!view?.totalFiles}
     <button
       class="background-pack motion-appear"
       type="button"
-      aria-label={tr("operations.returnToImport")}
+      aria-label={tr(importing ? "operations.returnToImport" : "operations.returnToExport")}
       disabled={busy || migrationBlocked}
       onclick={() => navigate("modpacks")}
     >
-      <strong>{packSession.plan?.metadata.name || tr("common.modpackImport")}</strong>
+      <strong>{packSession.taskName || packSession.plan?.metadata.name}</strong>
       <span class="background-pack-phase">
-        {view?.question ? tr("operations.waitingForInput") : uiText(view?.phase ?? "", view?.ui) || tr("operations.preparingImport")}
-        {#if view?.totalFiles}<span>{tr("operations.files", { done: view.completedFiles, total: view.totalFiles })}</span>{/if}
+        {view?.question ? tr("operations.waitingForInput") : uiText(view?.phase ?? "", view?.ui) || (packSession.error ? tr("progress.operationFailed") : tr(importing ? "operations.preparingImport" : "progress.preparingExport"))}
+        {#if view?.totalFiles && (importing || checkingFiles)}<span>{tr("operations.files", { done: view.completedFiles, total: view.totalFiles })}</span>{/if}
       </span>
-      {#if totalBytes}
+      {#if !importing && view?.currentFile}
+        <span class="background-pack-file" title={view.currentFile}>{view.currentFile}</span>
+      {/if}
+      {#if checkingFiles && view}
+        <progress aria-label={tr("common.currentStep")} max={view.totalFiles} value={view.completedFiles}></progress>
+      {:else if totalBytes}
         <progress aria-label={view?.download ? tr("common.totalDownloadProgress") : tr("common.currentStep")} max={totalBytes} value={view?.download?.doneBytes ?? view?.doneBytes ?? 0}></progress>
       {:else if packSession.running && !view?.question && view?.state !== "cancelling"}
-        <progress aria-label={tr("operations.importInProgress")}></progress>
+        <progress aria-label={tr(importing ? "operations.importInProgress" : "progress.exportingModpack")}></progress>
       {/if}
     </button>
   {/if}

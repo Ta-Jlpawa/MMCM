@@ -81,19 +81,30 @@ pub struct DirectorySnapshot {
 impl DirectorySnapshot {
     /// 仅对已选目录枚举，目录集合用于发现压缩过程中新增、移除或替换的条目。
     pub fn capture(root: &Path, cancel: &AtomicBool) -> Result<Self> {
-        Self::scan(root, None, cancel)
+        Self::scan(root, None, cancel, true)
     }
     pub fn selected(root: &Path, prefix: &str, cancel: &AtomicBool) -> Result<Self> {
-        Self::scan(root, Some(prefix), cancel)
+        Self::scan(root, Some(prefix), cancel, true)
     }
-    fn scan(root: &Path, prefix: Option<&str>, cancel: &AtomicBool) -> Result<Self> {
+    // 导出检查紧接着会使用受保护的句柄读取每个文件，枚举时不重复打开。
+    pub(super) fn enumerate(root: &Path, prefix: &str, cancel: &AtomicBool) -> Result<Self> {
+        Self::scan(root, Some(prefix), cancel, false)
+    }
+    fn scan(
+        root: &Path,
+        prefix: Option<&str>,
+        cancel: &AtomicBool,
+        check_files: bool,
+    ) -> Result<Self> {
         let mut files = Vec::new();
         let mut directories = Vec::new();
         Self::walk(root, prefix, cancel, |name, path, metadata| {
             if metadata.is_dir() {
                 directories.push(name);
             } else {
-                files::open(path)?;
+                if check_files {
+                    files::open(path)?;
+                }
                 files.push(name);
             }
             Ok(())
@@ -169,7 +180,7 @@ impl DirectorySnapshot {
         Ok(())
     }
     pub fn verify(&self, cancel: &AtomicBool) -> Result<()> {
-        let actual = Self::scan(&self.root, self.prefix.as_deref(), cancel)?;
+        let actual = Self::scan(&self.root, self.prefix.as_deref(), cancel, true)?;
         if actual.files != self.files || actual.directories != self.directories {
             return Err(error(
                 "sourceChanged",
@@ -338,13 +349,14 @@ pub fn export(
             input: &mut input,
             output: &mut writer,
         };
-        let (hashes, size) = files::digest(&mut copying, cancel, &mut |n, _| {
-            progress(
-                ui_text!("progress.compressingModpack"),
-                bytes_done + n,
-                total,
-            )
-        })?;
+        let (hashes, size) =
+            files::export_digest(&mut copying, source.bytes, cancel, &mut |n, _| {
+                progress(
+                    ui_text!("progress.compressingModpack"),
+                    bytes_done + n,
+                    total,
+                )
+            })?;
         if size != source.bytes || !files::matches(&hashes, &source.hashes) {
             return Err(error(
                 "sourceChanged",
@@ -356,19 +368,46 @@ pub fn export(
     let file = writer.finish().map_err(zip_error)?;
     file.sync_all()?;
     drop(file);
-    progress(ui_text!("progress.verifyingModpack"), 0, 0);
-    verify_archive(&archive, pack, sources, cancel)?;
+    // 统计实际读回的内嵌内容、原始来源和最终归档，避免大包仍在校验时提前显示完成。
+    let archive_bytes = fs::metadata(&archive)?.len();
+    let verify_total = sources
+        .values()
+        .map(|s| s.bytes)
+        .chain([archive_bytes])
+        .try_fold(total, u64::checked_add)
+        .ok_or_else(|| error("packBudget", ui_text!("errors.exportSizeOverflow")))?;
+    let mut verified = 0;
+    let mut verify_progress = |delta| {
+        verified += delta;
+        progress(
+            ui_text!("progress.verifyingModpack"),
+            verified,
+            verify_total,
+        );
+    };
+    verify_progress(0);
+    verify_archive(&archive, pack, sources, cancel, &mut verify_progress)?;
     for tree in trees {
         tree.verify(cancel)?;
     }
     // 后写的文件不能使先前已压缩文件的变化漏过最终复核。
     for source in sources.values() {
-        files::verify(&source.path, &source.hashes, Some(source.bytes), cancel).map_err(|_| {
+        let changed = || {
             error(
                 "sourceChanged",
                 ui_text!("errors.sourceChangedDuringExport"),
             )
-        })?;
+        };
+        let mut input = files::open(&source.path).map_err(|_| changed())?;
+        let (hashes, size) = files::export_digest(
+            &mut input,
+            source.bytes,
+            cancel,
+            &mut byte_deltas(&mut verify_progress),
+        )?;
+        if size != source.bytes || !files::matches(&hashes, &source.hashes) {
+            return Err(changed());
+        }
     }
     output.verify(cancel)?;
     files::cancelled(cancel)?;
@@ -376,19 +415,21 @@ pub fn export(
         &mut files::open(&archive)?,
         modpack::MAX_ARCHIVE,
         cancel,
-        &mut |_, _| {},
+        &mut byte_deltas(&mut verify_progress),
     )?
     .0;
     let backup = stage.path().join("previous-output");
     if let Some(hash) = &output.previous {
+        progress(ui_text!("progress.backingUpModpack"), 0, 0);
         files::copy_limit(
             &output.path,
             &backup,
             hash,
             modpack::MAX_ARCHIVE,
             cancel,
-            &mut |_, _| {},
+            &mut |done, size| progress(ui_text!("progress.backingUpModpack"), done, size),
         )?;
+        progress(ui_text!("progress.backingUpModpack"), 0, 0);
         output.verify(cancel)?;
     }
     progress(ui_text!("progress.publishingModpack"), bytes_done, total);
@@ -458,11 +499,20 @@ pub fn export(
     Ok(())
 }
 
+fn byte_deltas(progress: &mut dyn FnMut(u64)) -> impl FnMut(u64, u64) + '_ {
+    let mut previous = 0;
+    move |current, _| {
+        progress(current - previous);
+        previous = current;
+    }
+}
+
 fn verify_archive(
     path: &Path,
     pack: &PackDefinition,
     sources: &BTreeMap<String, ExportSource>,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
 ) -> Result<()> {
     let parsed = modpack::parse(files::open(path)?, String::new())?;
     if parsed.format != pack.format
@@ -474,7 +524,8 @@ fn verify_archive(
             ui_text!("errors.independentOutputVerificationFailed"),
         ));
     }
-    let mut zip = zip::ZipArchive::new(files::open(path)?).map_err(zip_error)?;
+    let mut zip =
+        zip::ZipArchive::new(std::io::BufReader::new(files::open(path)?)).map_err(zip_error)?;
     for file in &pack.files {
         if !matches!(file.source, PackFileSource::Embedded { .. }) {
             continue;
@@ -485,7 +536,8 @@ fn verify_archive(
         let mut entry = zip
             .by_name(&format!("overrides/{}", file.path))
             .map_err(zip_error)?;
-        let (hash, bytes) = files::digest(&mut entry, cancel, &mut |_, _| {})?;
+        let (hash, bytes) =
+            files::export_digest(&mut entry, source.bytes, cancel, &mut byte_deltas(progress))?;
         if bytes != source.bytes || !files::matches(&hash, &source.hashes) {
             return Err(error(
                 "integrity",

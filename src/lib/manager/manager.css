@@ -972,6 +972,8 @@ textarea {
   box-shadow: var(--shadow);
   text-align: left;
 }
+.background-pack-file { font-size: 12px; color: var(--muted); }
+.background-pack-file,
 .background-pack strong {
   overflow: hidden;
   text-overflow: ellipsis;
